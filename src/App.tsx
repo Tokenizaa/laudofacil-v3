@@ -1,44 +1,1662 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
+import {
+  BookOpen,
+  BrainCircuit,
+  Building2,
+  ChevronDown,
+  GraduationCap,
+  Home,
+  LayoutDashboard,
+  Library,
+  LogOut,
+  Settings,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { AuthGate } from './components/AuthGate';
+import { EmailVerificationScreen } from './components/EmailVerificationScreen';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { FirstAccessOnboarding } from './components/FirstAccessOnboarding';
+import { JobCreationOnboarding } from './components/JobCreationOnboarding';
+import {
+  IntelligenceCenterView,
+  type IntelligenceMetaCounts,
+  type IntelligenceSection,
+} from './components/IntelligenceCenterView';
+import { LandingPageView } from './components/LandingPageView';
+import { OfflineConflictReview } from './components/OfflineConflictReview';
+import { OfflineBanner, PWAInstallButton } from './components/PWAInstallButton';
+import { PublicShell } from './components/public/PublicShell';
+import {
+  NotFoundPublicView,
+  PublicDocsCenterView,
+  PublicGuideDetailView,
+} from './components/PublicDocsCenterView';
+import { SettingsView } from './components/SettingsView';
+import { SuperAdminWorkspace } from './components/SuperAdminWorkspace';
+import { PlatformChatWorkspace } from './components/PlatformChatWorkspace';
+import { TeamAndAuditView } from './components/TeamAndAuditView';
+import { TutorialsView } from './components/TutorialsView';
+import { ConhecimentoLibraryPage } from './domains/conhecimento/ConhecimentoLibraryPage';
+import { ClienteDetailPage } from './domains/operacao/ClienteDetailPage';
+import { ClienteFormPage } from './domains/operacao/ClienteFormPage';
+import { ClientesListPage } from './domains/operacao/ClientesListPage';
+import { ImovelDetailPage } from './domains/operacao/ImovelDetailPage';
+import { type ProjectClientLink } from './domains/operacao/operacaoModel';
+import { OperacaoOverviewPage } from './domains/operacao/OperacaoOverviewPage';
+import {
+  listBusinessProjects,
+  listProjectClientLinks,
+} from './domains/operacao/projectService';
+import { ProjetoWorkspacePage } from './domains/operacao/ProjetoWorkspacePage';
+import { TrabalhoDetailPage } from './domains/operacao/TrabalhoDetailPage';
+import { Breadcrumbs } from './shared/components/Breadcrumbs';
+import { TUTORIAL_CATEGORIES, type TutorialCategoryId } from './data/tutorialsCatalog';
+import { AlertBanner, Button, Card, ThemeSwitcher } from './components/ui/DesignSystem';
+import { isEmailVerificationPending } from './lib/authValidation';
+import {
+  buildDomainPath,
+  getRouteBreadcrumbs,
+  parseDomainRoute,
+  type BreadcrumbContext,
+  type DomainRoute,
+  type IntelligenceRouteSection,
+} from './lib/domainRoutes';
+import {
+  getTutorialPublicPath,
+  navigateToPath,
+  parseAppRoute,
+  PUBLIC_STATIC_PATHS,
+  type PublicRoute,
+} from './lib/publicRoutes';
+import { applySeoMetadata } from './lib/seoHead';
+import { PLATFORM_NAV_ITEMS } from './lib/platformNavigation';
+import {
+  determineInitialOnboardingStep,
+  loadOnboardingDraft,
+  type OnboardingStepNumber,
+} from './lib/onboarding';
+import { subscribeDataChangedEvent } from './lib/businessOperations';
+import { toUserFriendlyError } from './lib/userMessages';
+import { canAccessNavigation, hasPermission } from './lib/rbac';
+import {
+  acceptOrganizationInvitation,
+  fetchOrganization,
+  getOrCreateUserProfile,
+  listAllOrgDocuments,
+  listAllOrgEvidence,
+  listAuditLogs,
+  listClients,
+  listJobs,
+  listMembers,
+  listOrgTemplates,
+  listProfessionals,
+  listProperties,
+  seedExplicitDemoData,
+  emptySeedResult,
+  type DemoSeedResult,
+} from './lib/dataService';
+import {
+  type AuthUser,
+  logOutUser,
+  onAuthChange,
+  testSupabaseConnection,
+} from './lib/supabase';
+import { listOfflineItems, type OfflineQueueItem } from './lib/offlineSync';
+import { syncPendingOfflineItems } from './lib/offlineSyncWorker';
+import {
+  ROLE_LABELS,
+  type AuditLog,
+  type BusinessProject,
+  type Client,
+  type JobModality,
+  type MemberRole,
+  type OrgMember,
+  type Organization,
+  type Professional,
+  type Property,
+  type PropertyDocument,
+  type PropertyEvidence,
+  type ReportTemplate,
+  type TechnicalJob,
+} from './types/domain';
 
-import { AcademiaView } from './domains/academia/AcademiaView';
-import { AdministracaoView } from './domains/administracao/AdministracaoView';
-import { ConhecimentoView } from './domains/conhecimento/ConhecimentoView';
-import { IAView } from './domains/ia/IAView';
-import { OnboardingView } from './domains/onboarding/OnboardingView';
-import { OperacaoView } from './domains/operacao/OperacaoView';
-import { AppShell } from './shared/components/AppShell';
-import { AppProvider, useApp } from './shared/state/AppContext';
+type NavKey =
+  | 'dashboard'
+  | 'clients'
+  | 'library'
+  | 'intelligence'
+  | 'tutorials'
+  | 'team'
+  | 'settings'
+  | 'platformOverview'
+  | 'platformClients'
+  | 'platformChat'
+  | 'platformExecutions'
+  | 'platformCompanies'
+  | 'platformProjects'
+  | 'platformJobs'
+  | 'platformRecords'
+  | 'platformUsers'
+  | 'platformAgents'
+  | 'platformInvitations'
+  | 'platformBilling'
+  | 'platformAudit';
 
-function DomainRouter() {
-  const { route } = useApp();
+const SIDEBAR_NAV: Array<{
+  key: NavKey;
+  label: string;
+  icon: typeof LayoutDashboard;
+  group: string;
+  href: string;
+}> = [
+  { key: 'dashboard', label: 'Visão geral', icon: LayoutDashboard, group: 'OPERAÇÃO', href: '/operacao/visao-geral' },
+  { key: 'clients', label: 'Clientes', icon: Users, group: 'OPERAÇÃO', href: '/operacao/clientes' },
+  { key: 'library', label: 'Biblioteca', icon: Library, group: 'CONHECIMENTO', href: '/conhecimento/biblioteca' },
+  { key: 'intelligence', label: 'Inteligência', icon: BrainCircuit, group: 'INTELIGÊNCIA', href: '/inteligencia/conversas' },
+  { key: 'team', label: 'Equipe e acessos', icon: ShieldCheck, group: 'ADMINISTRAÇÃO', href: '/administracao/equipe' },
+  { key: 'settings', label: 'Configurações', icon: Settings, group: 'ADMINISTRAÇÃO', href: '/administracao/configuracoes' },
+  { key: 'tutorials', label: 'Academia', icon: GraduationCap, group: 'ACADEMIA', href: '/academia/cursos' },
+];
 
-  switch (route) {
-    case 'operacao':
-      return <OperacaoView />;
-    case 'conhecimento':
-      return <ConhecimentoView />;
-    case 'ia':
-      return <IAView />;
-    case 'administracao':
-      return <AdministracaoView />;
-    case 'academia':
-      return <AcademiaView />;
-    case 'onboarding':
-      return <OnboardingView />;
-    default:
-      return <OperacaoView />;
-  }
-}
+const SUPERADMIN_NAV: Array<{ key: NavKey; label: string; icon: typeof LayoutDashboard; group: string }> =
+  PLATFORM_NAV_ITEMS.map((item) => ({ ...item, key: item.key as NavKey }));
+
+const SUPERADMIN_MOBILE_NAV: Array<{ key: NavKey; shortLabel: string; icon: typeof LayoutDashboard }> =
+  PLATFORM_NAV_ITEMS.map((item) => ({ key: item.key as NavKey, shortLabel: item.shortLabel, icon: item.icon }));
+
+const MOBILE_NAV: Array<{ key: NavKey; shortLabel: string; icon: typeof LayoutDashboard; href: string }> = [
+  { key: 'dashboard', shortLabel: 'Painel', icon: LayoutDashboard, href: '/operacao/visao-geral' },
+  { key: 'clients', shortLabel: 'Clientes', icon: Users, href: '/operacao/clientes' },
+  { key: 'intelligence', shortLabel: 'Inteligência', icon: BrainCircuit, href: '/inteligencia/conversas' },
+  { key: 'team', shortLabel: 'Equipe', icon: ShieldCheck, href: '/administracao/equipe' },
+  { key: 'settings', shortLabel: 'Ajustes', icon: Settings, href: '/administracao/configuracoes' },
+];
 
 export default function App() {
+  const [route, setRoute] = useState<PublicRoute>(() =>
+    typeof window !== 'undefined' ? parseAppRoute(window.location.pathname) : { kind: 'landing', path: '/' },
+  );
+  const [locationSearch, setLocationSearch] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.search : '',
+  );
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [passwordRecoveryMode, setPasswordRecoveryMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('auth_mode') === 'reset_confirm';
+  });
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [emailVerifiedOverride, setEmailVerifiedOverride] = useState(false);
+  const [availableOrgs, setAvailableOrgs] = useState<Organization[]>([]);
+  const [activeOrg, setActiveOrg] = useState<Organization | null>(null);
+  const [role, setRole] = useState<MemberRole>('admin');
+  const [isSuperadmin, setIsSuperadmin] = useState(false);
+  const [platformInvitationToken, setPlatformInvitationToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const fromUrl = new URLSearchParams(window.location.search).get('platform_invite');
+    if (fromUrl) {
+      try { window.localStorage.setItem('pending_platform_invite', fromUrl); } catch { /* storage unavailable */ }
+      return fromUrl;
+    }
+    try { return window.localStorage.getItem('pending_platform_invite'); } catch { return null; }
+  });
+  const [organizationInvitationToken, setOrganizationInvitationToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const fromUrl = new URLSearchParams(window.location.search).get('organization_invite');
+    if (fromUrl) {
+      try { window.localStorage.setItem('pending_organization_invite', fromUrl); } catch { /* storage unavailable */ }
+      return fromUrl;
+    }
+    try { return window.localStorage.getItem('pending_organization_invite'); } catch { return null; }
+  });
+  const [organizationInvitationError, setOrganizationInvitationError] = useState<string | null>(null);
+  const [acceptedOrganizationInvitation, setAcceptedOrganizationInvitation] = useState(false);
+
+  const [nav, setNav] = useState<NavKey>('dashboard');
+  const [onboardingInitialPropertyId, setOnboardingInitialPropertyId] = useState<string | null>(null);
+  const [intelligenceMenuOpen, setIntelligenceMenuOpen] = useState(false);
+  const [tutorialsMenuOpen, setTutorialsMenuOpen] = useState(false);
+  const [tutorialCategory, setTutorialCategory] = useState<TutorialCategoryId | null>(null);
+  const [intelligenceSection, setIntelligenceSection] = useState<IntelligenceSection>('chat');
+  const [intelligenceCounts, setIntelligenceCounts] = useState<IntelligenceMetaCounts>({
+    activeAgents: 0,
+    tasks: 0,
+    pendingApprovals: 0,
+  });
+  const [intelligenceOpen, setIntelligenceOpen] = useState(false);
+
+  const [clients, setClients] = useState<Client[]>([]);
+  const [projects, setProjects] = useState<BusinessProject[]>([]);
+  const [projectLinks, setProjectLinks] = useState<ProjectClientLink[]>([]);
+  const [properties, setProperties] = useState<Property[]>([]);
+  const [jobs, setJobs] = useState<TechnicalJob[]>([]);
+  const [professionals, setProfessionals] = useState<Professional[]>([]);
+  const [members, setMembers] = useState<OrgMember[]>([]);
+  const [templates, setTemplates] = useState<ReportTemplate[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [allDocuments, setAllDocuments] = useState<PropertyDocument[]>([]);
+  const [allEvidence, setAllEvidence] = useState<PropertyEvidence[]>([]);
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueueItem[]>([]);
+  const [loadingOrgData, setLoadingOrgData] = useState(false);
+  const [hasLoadedOrgData, setHasLoadedOrgData] = useState(false);
+  const [membershipStatus, setMembershipStatus] = useState<'unknown' | 'ativo' | 'ausente' | 'suspenso'>('unknown');
+  const [onboardingStepOverride, setOnboardingStepOverride] = useState<OnboardingStepNumber | null>(null);
+  const [onboardingPausedForSession, setOnboardingPausedForSession] = useState(false);
+  const [loadingDemo, setLoadingDemo] = useState(false);
+  const [showJobOnboarding, setShowJobOnboarding] = useState(false);
+  const [onboardingInitialModality, setOnboardingInitialModality] = useState<JobModality | null>(null);
+  const [demoSeedResult, setDemoSeedResult] = useState<DemoSeedResult | null>(null);
+
+  const loadVerifiedUserOrgs = useCallback(async () => {
+    try {
+      if (organizationInvitationToken) {
+        await getOrCreateUserProfile();
+        try {
+          await acceptOrganizationInvitation(organizationInvitationToken);
+          setAcceptedOrganizationInvitation(true);
+          setOrganizationInvitationError(null);
+        } catch (inviteError) {
+          setOrganizationInvitationError(inviteError instanceof Error ? inviteError.message : 'Não foi possível aceitar o convite da empresa.');
+        } finally {
+          setOrganizationInvitationToken(null);
+          try { window.localStorage.removeItem('pending_organization_invite'); } catch { /* storage unavailable */ }
+          const currentUrl = new URL(window.location.href);
+          currentUrl.searchParams.delete('organization_invite');
+          window.history.replaceState({}, '', `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+        }
+      }
+      const profile = await getOrCreateUserProfile();
+      const superadmin = Boolean(profile?.isSuperadmin);
+      setIsSuperadmin(superadmin);
+      if (superadmin) setNav('platformOverview');
+      const orgIds = Array.from(new Set([
+        ...(profile?.orgIds ?? []),
+        ...(profile?.defaultOrgId ? [profile.defaultOrgId] : []),
+      ]));
+      const loadedOrgs: Organization[] = [];
+      for (const oid of orgIds) {
+        try {
+          const o = await fetchOrganization(oid);
+          if (o) loadedOrgs.push(o);
+        } catch {
+          // ignore inaccessible org id
+        }
+      }
+      setAvailableOrgs(loadedOrgs);
+      if (loadedOrgs.length > 0) {
+        const preferred = loadedOrgs.find((o) => o.id === profile?.defaultOrgId) ?? loadedOrgs[0];
+        setActiveOrg(preferred);
+      }
+    } catch (err) {
+      console.error('Erro ao carregar perfil:', err);
+    }
+  }, [organizationInvitationToken]);
+
+  useEffect(() => {
+    const syncRoute = () => {
+      setRoute(parseAppRoute(window.location.pathname));
+      setLocationSearch(window.location.search);
+    };
+    window.addEventListener('popstate', syncRoute);
+    return () => window.removeEventListener('popstate', syncRoute);
+  }, []);
+
+  useEffect(() => {
+    applySeoMetadata(route);
+  }, [route]);
+
+  useEffect(() => {
+    if (
+      authReady &&
+      user &&
+      (!isEmailVerificationPending(user) || emailVerifiedOverride) &&
+      (route.kind === 'auth_login' || route.kind === 'auth_register')
+    ) {
+      navigateToPath(PUBLIC_STATIC_PATHS.app, true);
+    }
+  }, [authReady, user, emailVerifiedOverride, route.kind]);
+
+  useEffect(() => {
+    void testSupabaseConnection();
+    const unsub = onAuthChange(async (u, event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecoveryMode(true);
+      }
+      setUser(u);
+      setEmailVerified(!!u?.emailVerified);
+      if (u) {
+        if (isEmailVerificationPending(u)) {
+          setActiveOrg(null);
+          setAvailableOrgs([]);
+          setMembershipStatus('unknown');
+          setIsSuperadmin(false);
+          setHasLoadedOrgData(false);
+          setAuthReady(true);
+          return;
+        }
+        await loadVerifiedUserOrgs();
+      } else {
+        setActiveOrg(null);
+        setAvailableOrgs([]);
+        setAcceptedOrganizationInvitation(false);
+        setIsSuperadmin(false);
+        setEmailVerifiedOverride(false);
+        setMembershipStatus('unknown');
+        setOnboardingStepOverride(null);
+        setOnboardingPausedForSession(false);
+        setHasLoadedOrgData(false);
+      }
+      setAuthReady(true);
+    });
+    return unsub;
+  }, [loadVerifiedUserOrgs]);
+
+  const refreshQueue = useCallback(async () => {
+    if (!activeOrg) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      await syncPendingOfflineItems(activeOrg.id);
+    }
+    const q = await listOfflineItems(activeOrg.id);
+    setOfflineQueue(q);
+  }, [activeOrg]);
+
+  useEffect(() => {
+    if (!activeOrg) return;
+    const refreshAndSync = () => {
+      void refreshQueue().catch((error) =>
+        console.warn('Registros locais preservados:', error),
+      );
+    };
+    window.addEventListener('online', refreshAndSync);
+    window.addEventListener('basetecnica:offline-queue-updated', refreshAndSync);
+    refreshAndSync();
+    return () => {
+      window.removeEventListener('online', refreshAndSync);
+      window.removeEventListener('basetecnica:offline-queue-updated', refreshAndSync);
+    };
+  }, [activeOrg?.id, refreshQueue]);
+
+  const refreshOrgData = useCallback(async () => {
+    if (!activeOrg || !user) return;
+    setLoadingOrgData(true);
+    setHasLoadedOrgData(false);
+    try {
+      const [cli, proj, projLinks, prop, jbs, profs, mems, tpls] = await Promise.all([
+        listClients(activeOrg.id),
+        listBusinessProjects(activeOrg.id).catch(() => []),
+        listProjectClientLinks(activeOrg.id).catch(() => []),
+        listProperties(activeOrg.id),
+        listJobs(activeOrg.id),
+        listProfessionals(activeOrg.id),
+        listMembers(activeOrg.id),
+        listOrgTemplates(activeOrg.id),
+      ]);
+      setClients(cli);
+      setProjects(proj);
+      setProjectLinks(projLinks);
+      setProperties(prop);
+      setJobs(jbs);
+      setProfessionals(profs);
+      setMembers(mems);
+      setTemplates(tpls);
+
+      const [docs, evs] = await Promise.all([
+        listAllOrgDocuments(activeOrg.id, prop),
+        listAllOrgEvidence(activeOrg.id, prop),
+      ]);
+      setAllDocuments(docs);
+      setAllEvidence(evs);
+
+      const me = mems.find((m) => m.uid === user.uid);
+      if (!me) {
+        setMembershipStatus('ausente');
+        setAuditLogs([]);
+        return;
+      }
+      if (me.status !== 'ativo') {
+        setMembershipStatus('suspenso');
+        setAuditLogs([]);
+        return;
+      }
+      setMembershipStatus('ativo');
+      const myRole = me.role;
+      setRole(myRole);
+
+      if (hasPermission(myRole, 'audit.view')) {
+        try {
+          const logs = await listAuditLogs(activeOrg.id);
+          setAuditLogs(logs);
+        } catch {
+          setAuditLogs([]);
+        }
+      } else {
+        setAuditLogs([]);
+      }
+
+      await refreshQueue();
+    } catch (err) {
+      console.error('Erro ao atualizar dados da organização:', err);
+    } finally {
+      setLoadingOrgData(false);
+      setHasLoadedOrgData(true);
+    }
+  }, [activeOrg, user, refreshQueue]);
+
+  useEffect(() => {
+    if (activeOrg) {
+      refreshOrgData();
+    }
+  }, [activeOrg?.id]);
+
+  // Automatic UI & form synchronization when an agent executes a mutation via chat
+  useEffect(() => {
+    if (!activeOrg?.id) return;
+    return subscribeDataChangedEvent((detail) => {
+      if (detail.orgId !== activeOrg.id) return;
+      if (detail.domain === 'organization') {
+        void fetchOrganization(activeOrg.id).then((fresh) => {
+          if (fresh) {
+            setActiveOrg(fresh);
+            setAvailableOrgs((prev) =>
+              prev.map((item) => (item.id === fresh.id ? fresh : item)),
+            );
+          }
+        });
+      }
+      void refreshOrgData();
+    });
+  }, [activeOrg?.id, refreshOrgData]);
+
+  const handleLoadDemo = async () => {
+    if (!activeOrg || !hasPermission(role, 'org.manage')) return;
+    setLoadingDemo(true);
+    setDemoSeedResult(null);
+    try {
+      const result = await seedExplicitDemoData(activeOrg.id);
+      setDemoSeedResult(result);
+      await refreshOrgData();
+    } catch (err) {
+      console.error('Erro ao carregar exemplos:', err);
+      setDemoSeedResult({
+        ...emptySeedResult(),
+        failures: [toUserFriendlyError(err, 'Falha ao carregar dados de demonstração.')],
+      });
+    } finally {
+      setLoadingDemo(false);
+    }
+  };
+
+  const handleCreateJob = (modality?: JobModality | null) => {
+    if (!hasPermission(role, 'jobs.create')) return;
+    setOnboardingInitialPropertyId(null);
+    setOnboardingInitialModality(modality ?? null);
+    setShowJobOnboarding(true);
+  };
+
+  const handleJobCreated = async (job: TechnicalJob) => {
+    setShowJobOnboarding(false);
+    setOnboardingInitialModality(null);
+    setOnboardingInitialPropertyId(null);
+    await refreshOrgData();
+    navigateToPath(
+      buildDomainPath({
+        domain: 'operacao',
+        kind: 'operacao_job_detail',
+        jobId: job.id,
+        tab: 'resumo',
+      }),
+    );
+  };
+
+  const recommendedOnboardingStep =
+    activeOrg && user && hasLoadedOrgData && !loadingOrgData && membershipStatus === 'ativo'
+      ? determineInitialOnboardingStep({
+          org: activeOrg,
+          clients,
+          properties,
+          jobs,
+          draft: loadOnboardingDraft(user.uid),
+        })
+      : null;
+
+  const openPropertyDossier = (property: Property) => {
+    setIntelligenceOpen(false);
+    navigateToPath(
+      buildDomainPath({
+        domain: 'operacao',
+        kind: 'operacao_property_detail',
+        propertyId: property.id,
+        tab: 'dossie',
+      }),
+    );
+  };
+
+  const canAccessNavKey = (key: NavKey): boolean => {
+    if (isSuperadmin) return true;
+    if (key === 'library') {
+      return hasPermission(role, 'reports.read') || hasPermission(role, 'templates.manage');
+    }
+    return canAccessNavigation(role, key);
+  };
+
+  const domainRoute: DomainRoute =
+    route.kind === 'app'
+      ? parseDomainRoute(route.path, locationSearch)
+      : { domain: 'operacao', kind: 'operacao_overview' };
+
+  const activeNavKey: NavKey = isSuperadmin
+    ? nav
+    : (() => {
+        switch (domainRoute.kind) {
+          case 'operacao_overview':
+            return 'dashboard';
+          case 'operacao_clients':
+          case 'operacao_client_new':
+          case 'operacao_client_detail':
+          case 'operacao_project_detail':
+          case 'operacao_property_detail':
+          case 'operacao_job_detail':
+            return 'clients';
+          case 'conhecimento_library':
+            return 'library';
+          case 'inteligencia_section':
+            return 'intelligence';
+          case 'administracao_team':
+            return 'team';
+          case 'administracao_settings':
+            return 'settings';
+          case 'academia_courses':
+            return 'tutorials';
+        }
+      })();
+
+  const navigateTo = (key: NavKey) => {
+    if (!canAccessNavKey(key)) return;
+    if (isSuperadmin) {
+      setNav(key);
+      return;
+    }
+    const target = SIDEBAR_NAV.find((item) => item.key === key);
+    if (target) {
+      navigateToPath(target.href);
+    }
+  };
+
+  const navigateIntelligenceSection = (section: IntelligenceSection) => {
+    setIntelligenceSection(section);
+    navigateToPath(
+      buildDomainPath({
+        domain: 'inteligencia',
+        kind: 'inteligencia_section',
+        section: section as IntelligenceRouteSection,
+      }),
+    );
+  };
+
+  useEffect(() => {
+    if (
+      !isSuperadmin &&
+      route.kind === 'app' &&
+      domainRoute.kind === 'inteligencia_section' &&
+      intelligenceSection !== domainRoute.section
+    ) {
+      setIntelligenceSection(domainRoute.section);
+    }
+  }, [isSuperadmin, route.kind, domainRoute.kind, domainRoute.kind === 'inteligencia_section' ? domainRoute.section : '']);
+
+  const breadcrumbCtx: BreadcrumbContext = (() => {
+    if (domainRoute.kind === 'operacao_client_detail') {
+      const cli = clients.find((c) => c.id === domainRoute.clientId);
+      return { clientId: cli?.id, clientName: cli?.name };
+    }
+    if (domainRoute.kind === 'operacao_project_detail') {
+      const proj = projects.find((p) => p.id === domainRoute.projectId);
+      const firstLink = projectLinks.find((l) => l.projectId === domainRoute.projectId);
+      const cli = firstLink ? clients.find((c) => c.id === firstLink.clientId) : undefined;
+      return {
+        clientId: cli?.id,
+        clientName: cli?.name,
+        projectId: proj?.id,
+        projectName: proj?.name,
+      };
+    }
+    if (domainRoute.kind === 'operacao_property_detail') {
+      const prop = properties.find((p) => p.id === domainRoute.propertyId);
+      const proj = prop?.projectId ? projects.find((p) => p.id === prop.projectId) : undefined;
+      return {
+        projectId: proj?.id,
+        projectName: proj?.name,
+        propertyTitle: prop?.title,
+      };
+    }
+    if (domainRoute.kind === 'operacao_job_detail') {
+      const job = jobs.find((j) => j.id === domainRoute.jobId);
+      const proj = job?.projectId ? projects.find((p) => p.id === job.projectId) : undefined;
+      return {
+        projectId: proj?.id,
+        projectName: proj?.name,
+        jobTitle: job?.title,
+      };
+    }
+    return {};
+  })();
+
+  const breadcrumbItems = getRouteBreadcrumbs(domainRoute, breadcrumbCtx);
+
+  const isVerifiedSession = Boolean(user && (!isEmailVerificationPending(user) || emailVerifiedOverride));
+  const visibleSidebarNav = isSuperadmin
+    ? SUPERADMIN_NAV
+    : SIDEBAR_NAV.filter((item) => canAccessNavKey(item.key));
+  const visibleMobileNav = isSuperadmin
+    ? SUPERADMIN_MOBILE_NAV
+    : MOBILE_NAV.filter((item) => canAccessNavKey(item.key));
+
+  useEffect(() => {
+    if (!isSuperadmin && route.kind === 'app' && !canAccessNavKey(activeNavKey)) {
+      navigateToPath(PUBLIC_STATIC_PATHS.app, true);
+    }
+  }, [isSuperadmin, role, route.kind, activeNavKey]);
+
+  if (route.kind === 'landing') {
+    return (
+      <ErrorBoundary>
+        <LandingPageView isAuthenticated={isVerifiedSession} onNavigate={navigateToPath} />
+      </ErrorBoundary>
+    );
+  }
+
+  if (route.kind === 'docs_home') {
+    return (
+      <ErrorBoundary>
+        <PublicDocsCenterView isAuthenticated={isVerifiedSession} onNavigate={navigateToPath} />
+      </ErrorBoundary>
+    );
+  }
+
+  if (route.kind === 'guide_detail') {
+    return (
+      <ErrorBoundary>
+        <PublicGuideDetailView
+          slug={route.slug}
+          isAuthenticated={isVerifiedSession}
+          onNavigate={navigateToPath}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (route.kind === 'tutorials_index' || route.kind === 'tutorial_detail') {
+    return (
+      <ErrorBoundary>
+        <PublicShell
+          isAuthenticated={isVerifiedSession}
+          activeSection="tutorials"
+          onNavigate={navigateToPath}
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+            <TutorialsView
+              mode="public"
+              initialTutorialId={route.kind === 'tutorial_detail' ? route.slug : null}
+              onSelectTutorialRoute={(tutId) =>
+                navigateToPath(tutId ? getTutorialPublicPath(tutId) : PUBLIC_STATIC_PATHS.tutorials)
+              }
+              onBackToDocs={() => navigateToPath(PUBLIC_STATIC_PATHS.docs)}
+            />
+          </div>
+        </PublicShell>
+      </ErrorBoundary>
+    );
+  }
+
+  if (route.kind === 'not_found') {
+    return (
+      <ErrorBoundary>
+        <NotFoundPublicView
+          path={route.path}
+          isAuthenticated={isVerifiedSession}
+          onNavigate={navigateToPath}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-canvas text-sm text-ink-muted">
+        Carregando plataforma...
+      </div>
+    );
+  }
+
+  if (passwordRecoveryMode) {
+    return (
+      <ErrorBoundary>
+        <AuthGate
+          mode="login"
+          initialSubView="reset_confirm"
+          pendingUser={user}
+          onNavigatePublic={navigateToPath}
+          onPasswordResetComplete={() => {
+            setPasswordRecoveryMode(false);
+            if (typeof window !== 'undefined' && window.location.search.includes('auth_mode=reset_confirm')) {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('auth_mode');
+              window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+            }
+            if (user) {
+              void loadVerifiedUserOrgs();
+            }
+          }}
+          onOrgReady={(org) => {
+            setPasswordRecoveryMode(false);
+            setActiveOrg(org);
+            navigateToPath(PUBLIC_STATIC_PATHS.app, true);
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (!user) {
+    return (
+      <ErrorBoundary>
+        <AuthGate
+          mode="login"
+          initialSubView={route.kind === 'auth_register' ? 'register' : 'login'}
+          platformInvitationToken={platformInvitationToken}
+          organizationInvitationToken={organizationInvitationToken}
+          onNavigatePublic={navigateToPath}
+          onOrgReady={(org) => {
+            setActiveOrg(org);
+            navigateToPath(PUBLIC_STATIC_PATHS.app, true);
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (isEmailVerificationPending(user) && !emailVerifiedOverride) {
+    return (
+      <ErrorBoundary>
+        <AuthGate
+          mode="verify_email"
+          pendingUser={user}
+          onVerified={(verifiedUser) => {
+            setEmailVerifiedOverride(true);
+            setUser(verifiedUser);
+            void loadVerifiedUserOrgs();
+          }}
+          onOrgReady={(org) => setActiveOrg(org)}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  // Usuário autenticado, mas e-mail ainda não verificado:
+  // bloqueia o onboarding e exibe a tela de confirmação.
+  if (!emailVerified) {
+    return (
+      <ErrorBoundary>
+        <EmailVerificationScreen
+          onVerified={async () => {
+            // Após confirmação, força recarregamento do perfil e orgs.
+            try {
+              const profile = await getOrCreateUserProfile();
+              const orgIds = Array.from(
+                new Set([
+                  ...(profile?.orgIds ?? []),
+                  ...(profile?.defaultOrgId ? [profile.defaultOrgId] : []),
+                ]),
+              );
+              const loadedOrgs: Organization[] = [];
+              for (const oid of orgIds) {
+                try {
+                  const o = await fetchOrganization(oid);
+                  if (o) loadedOrgs.push(o);
+                } catch {
+                  // ignore inaccessible org id
+                }
+              }
+              setAvailableOrgs(loadedOrgs);
+              if (loadedOrgs.length > 0) {
+                const preferred =
+                  loadedOrgs.find((o) => o.id === profile?.defaultOrgId) ?? loadedOrgs[0];
+                setActiveOrg(preferred);
+              }
+            } catch (err) {
+              console.error('Erro ao recarregar perfil após verificação:', err);
+            }
+          }}
+          onBackToLogin={() => {
+            // Não desloga o usuário durante a confirmação de e-mail.
+            // O usuário permanece autenticado; apenas aguarda verificação.
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  const onboardingDraft = user ? loadOnboardingDraft(user.uid) : null;
+  const activeOnboardingStep = activeOrg?.onboardingStep;
+  const savedOnboardingStep =
+    activeOrg && onboardingDraft?.orgId === activeOrg.id
+      ? onboardingDraft.step
+      : typeof activeOnboardingStep === 'number' &&
+          activeOnboardingStep >= 1 &&
+          activeOnboardingStep <= 7
+        ? (activeOnboardingStep as OnboardingStepNumber)
+        : null;
+  const shouldResumeFirstAccess =
+    !isSuperadmin &&
+    !acceptedOrganizationInvitation &&
+    !onboardingPausedForSession &&
+    Boolean(activeOrg) &&
+    (role === 'owner' || role === 'admin') &&
+    activeOrg?.onboardingCompleted !== true &&
+    (recommendedOnboardingStep !== null ||
+      (typeof activeOnboardingStep === 'number' &&
+        activeOnboardingStep >= 2 &&
+        activeOnboardingStep < 7));
+
+  if (!activeOrg && !isSuperadmin && platformInvitationToken) {
+    return (
+      <ErrorBoundary>
+        <FirstAccessOnboarding
+          user={user}
+          existingOrg={null}
+          availableOrgs={availableOrgs}
+          platformInvitationToken={platformInvitationToken}
+          onSelectOrg={(org) => {
+            setActiveOrg(org);
+            setMembershipStatus('unknown');
+          }}
+          onOrgCreatedOrUpdated={(org) => {
+            setAvailableOrgs((current) => [org, ...current.filter((item) => item.id !== org.id)]);
+            setActiveOrg(org);
+            setMembershipStatus('unknown');
+            setPlatformInvitationToken(null);
+            try { window.localStorage.removeItem('pending_platform_invite'); } catch { /* storage unavailable */ }
+            const currentUrl = new URL(window.location.href);
+            currentUrl.searchParams.delete('platform_invite');
+            window.history.replaceState({}, '', `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`);
+          }}
+          onPauseToDashboard={(org) => {
+            setActiveOrg(org);
+            setOnboardingPausedForSession(true);
+          }}
+          onComplete={(org) => {
+            setActiveOrg(org);
+            setAvailableOrgs((current) => [org, ...current.filter((item) => item.id !== org.id)]);
+            setOnboardingPausedForSession(false);
+            navigateToPath(PUBLIC_STATIC_PATHS.app, true);
+            void refreshOrgData();
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (!activeOrg && !isSuperadmin) {
+    return (
+      <ErrorBoundary>
+        <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-6">
+          <Card className="max-w-lg w-full p-6 sm:p-8 space-y-5">
+            <div className="flex items-center gap-3">
+              <Building2 className="h-6 w-6 text-[var(--accent-primary-fg)]" aria-hidden="true" />
+              <h1 className="font-display text-[24px] font-bold">Organização não vinculada</h1>
+            </div>
+            {organizationInvitationError ? (
+              <AlertBanner tone="error">{organizationInvitationError}</AlertBanner>
+            ) : (
+              <AlertBanner tone="warning">
+                Esta conta já existe, mas ainda não está vinculada a uma empresa. O Super Admin precisa emitir um convite para este mesmo e-mail. Não crie outra conta: depois de receber o link, entre com este acesso e conclua o vínculo empresarial.
+              </AlertBanner>
+            )}
+            {availableOrgs.map((org) => (
+              <Button key={org.id} variant="secondary" className="w-full" onClick={() => setActiveOrg(org)}>
+                Acessar {org.name}
+              </Button>
+            ))}
+            <Button variant="ghost" className="w-full" onClick={() => void logOutUser()}>
+              <LogOut className="h-4 w-4" aria-hidden="true" /> Sair da conta
+            </Button>
+          </Card>
+        </div>
+      </ErrorBoundary>
+    );
+  }
+
+  if (shouldResumeFirstAccess && activeOrg && user) {
+    return (
+      <ErrorBoundary>
+        <FirstAccessOnboarding
+          user={user}
+          existingOrg={activeOrg}
+          availableOrgs={availableOrgs}
+          existingClients={clients}
+          existingProperties={properties}
+          existingJobs={jobs}
+          initialStep={savedOnboardingStep ?? recommendedOnboardingStep ?? 2}
+          onSelectOrg={(org) => {
+            setActiveOrg(org);
+            setMembershipStatus('unknown');
+          }}
+          onOrgCreatedOrUpdated={(org) => {
+            setActiveOrg(org);
+            setAvailableOrgs((current) => current.map((item) => item.id === org.id ? org : item));
+          }}
+          onPauseToDashboard={(org) => {
+            setActiveOrg(org);
+            setOnboardingPausedForSession(true);
+          }}
+          onComplete={(org) => {
+            setActiveOrg(org);
+            setAvailableOrgs((current) => [org, ...current.filter((item) => item.id !== org.id)]);
+            setOnboardingPausedForSession(false);
+            setOnboardingStepOverride(null);
+            navigateToPath(PUBLIC_STATIC_PATHS.app, true);
+            void refreshOrgData();
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  if (!isSuperadmin && (membershipStatus === 'ausente' || membershipStatus === 'suspenso')) {
+    return (
+      <ErrorBoundary>
+        <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-center p-6">
+          <Card className="max-w-lg w-full p-6 sm:p-8 space-y-5">
+            <h1 className="font-display text-[24px] font-bold">
+              {membershipStatus === 'suspenso'
+                ? 'Vínculo temporariamente suspenso'
+                : 'Acesso ainda não confirmado'}
+            </h1>
+            <AlertBanner tone="warning">
+              {membershipStatus === 'suspenso'
+                ? 'Seu acesso à organização está suspenso. Solicite a reativação ao administrador para continuar.'
+                : 'Não localizamos seu vínculo ativo nesta organização. Verifique novamente ou saia e entre com outra conta.'}
+            </AlertBanner>
+            <div className="flex flex-wrap gap-2.5 justify-end">
+              <Button variant="secondary" onClick={() => logOutUser()}>
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                Sair
+              </Button>
+              <Button variant="primary" onClick={() => void refreshOrgData()}>
+                Verificar novamente
+              </Button>
+            </div>
+          </Card>
+        </div>
+      </ErrorBoundary>
+    );
+  }
+
+  if (
+    !isSuperadmin &&
+    hasLoadedOrgData &&
+    !loadingOrgData &&
+    membershipStatus === 'ativo' &&
+    !onboardingPausedForSession &&
+    (onboardingStepOverride !== null || recommendedOnboardingStep !== null)
+  ) {
+    return (
+      <ErrorBoundary>
+        <JobCreationOnboarding
+          orgId={activeOrg?.id ?? ''}
+          clients={clients}
+          properties={properties}
+          professionals={[]}
+          onClose={() => {
+            setOnboardingPausedForSession(true);
+            setOnboardingStepOverride(null);
+          }}
+          onCreated={(createdJob) => {
+            setOnboardingPausedForSession(true);
+            setOnboardingStepOverride(null);
+            setActiveOrg(activeOrg ?? null);
+            void refreshOrgData();
+            if (createdJob) {
+              navigateToPath(
+                buildDomainPath({
+                  domain: 'operacao',
+                  kind: 'operacao_job_detail',
+                  jobId: createdJob.id,
+                  tab: 'resumo',
+                }),
+              );
+            }
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
+
+  const activeOrgRequired = activeOrg as Organization;
+
   return (
-    <AppProvider>
-      <AppShell>
-        <DomainRouter />
-      </AppShell>
-    </AppProvider>
+    <ErrorBoundary>
+      <div className="min-h-screen bg-canvas text-ink flex flex-col lg:flex-row">
+        {organizationInvitationError && (
+          <div role="alert" className="fixed top-4 left-1/2 z-[100] -translate-x-1/2 max-w-xl rounded-xl border border-[var(--status-error-border)] bg-[var(--status-error-bg)] px-4 py-3 text-sm text-[var(--status-error-fg)] shadow-lg">
+            {organizationInvitationError}
+          </div>
+        )}
+        {/* Desktop Sidebar */}
+        <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:fixed lg:inset-y-0 bg-[var(--bg-sidebar)] text-[var(--text-sidebar)] border-r border-[var(--border-sidebar)]">
+          <div className="px-5 h-15 flex items-center border-b border-[var(--border-sidebar)] shrink-0">
+            <span className="font-display text-[17px] font-semibold text-white tracking-tight">
+              BaseTécnica
+            </span>
+          </div>
+
+          <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+            <nav className="px-3 py-3 space-y-0.5" aria-label="Navegação principal">
+              {visibleSidebarNav.map((item, index) => {
+                const Icon = item.icon;
+                const isActive = activeNavKey === item.key;
+                const groupLabel = 'group' in item && typeof item.group === 'string' ? item.group : '';
+                const previousItem = visibleSidebarNav[index - 1];
+                const previousGroup = previousItem && 'group' in previousItem && typeof previousItem.group === 'string' ? previousItem.group : '';
+                const groupHeading = groupLabel && groupLabel !== previousGroup
+                  ? <p className={`px-3 ${index === 0 ? 'pt-1' : 'pt-4'} pb-1 text-[10px] font-bold tracking-[.14em] text-[var(--text-sidebar-muted)]`}>{groupLabel}</p>
+                  : null;
+                if (!isSuperadmin && item.key === 'tutorials') {
+                  return (
+                    <div key={item.key} className="space-y-0.5">
+                      {groupHeading}
+                      <button
+                        type="button"
+                        aria-expanded={tutorialsMenuOpen}
+                        onClick={() => {
+                          setTutorialsMenuOpen((open) => !open);
+                          setTutorialCategory(null);
+                          navigateTo('tutorials');
+                        }}
+                        className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] font-medium transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[var(--bg-sidebar-active)] text-[var(--text-sidebar-active)]'
+                            : 'text-[var(--text-sidebar)] hover:bg-[var(--bg-sidebar-hover)]'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="flex-1 text-left truncate">Academia</span>
+                        <ChevronDown className={`h-4 w-4 shrink-0 transition-transform duration-150 ${tutorialsMenuOpen ? 'rotate-180' : ''}`} />
+                      </button>
+                      {tutorialsMenuOpen && (
+                        <div className="ml-4 border-l border-[var(--border-sidebar)] pl-2.5 py-1 space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTutorialCategory(null);
+                              navigateTo('tutorials');
+                            }}
+                            className={`w-full rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                              activeNavKey === 'tutorials' && !tutorialCategory
+                                ? 'bg-[var(--bg-sidebar-active-soft)] text-[var(--text-sidebar-subactive)] font-medium'
+                                : 'text-[var(--text-sidebar-muted)] hover:bg-[var(--bg-sidebar-hover)] hover:text-white'
+                            }`}
+                          >
+                            Visão geral
+                          </button>
+                          {TUTORIAL_CATEGORIES.map((course) => (
+                            <button
+                              key={course.id}
+                              type="button"
+                              onClick={() => {
+                                setTutorialCategory(course.id);
+                                navigateTo('tutorials');
+                              }}
+                              className={`w-full rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                                activeNavKey === 'tutorials' && tutorialCategory === course.id
+                                  ? 'bg-[var(--bg-sidebar-active-soft)] text-[var(--text-sidebar-subactive)] font-medium'
+                                  : 'text-[var(--text-sidebar-muted)] hover:bg-[var(--bg-sidebar-hover)] hover:text-white'
+                              }`}
+                            >
+                              {course.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+                if (!isSuperadmin && item.key === 'intelligence') {
+                  const subItems: Array<{
+                    key: IntelligenceSection;
+                    label: string;
+                    count?: number;
+                    highlight?: boolean;
+                  }> = [
+                    { key: 'chat', label: 'Conversas' },
+                    {
+                      key: 'team',
+                      label: 'Equipe de especialistas',
+                      count: intelligenceCounts.activeAgents || undefined,
+                    },
+                    {
+                      key: 'activity',
+                      label: 'Atividades',
+                      count: intelligenceCounts.tasks || undefined,
+                    },
+                    {
+                      key: 'approvals',
+                      label: 'Aprovações',
+                      count: intelligenceCounts.pendingApprovals || undefined,
+                      highlight: intelligenceCounts.pendingApprovals > 0,
+                    },
+                    { key: 'history', label: 'Histórico' },
+                  ];
+                  return (
+                    <div key={item.key} className="space-y-0.5">
+                      {groupHeading}
+                      <button
+                        type="button"
+                        aria-expanded={intelligenceMenuOpen}
+                        onClick={() => {
+                          setIntelligenceMenuOpen((open) => !open);
+                          if (activeNavKey !== 'intelligence') navigateTo('intelligence');
+                        }}
+                        className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] font-medium transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[var(--bg-sidebar-active)] text-[var(--text-sidebar-active)]'
+                            : 'text-[var(--text-sidebar)] hover:bg-[var(--bg-sidebar-hover)]'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="flex-1 text-left truncate">Central de Inteligência</span>
+                        {intelligenceCounts.pendingApprovals > 0 && !intelligenceMenuOpen && (
+                          <span className="text-[11px] font-semibold tabular-nums text-[var(--status-warning-fg)]">
+                            {intelligenceCounts.pendingApprovals}
+                          </span>
+                        )}
+                        <ChevronDown
+                          className={`h-4 w-4 shrink-0 transition-transform duration-150 ${
+                            intelligenceMenuOpen ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                      {intelligenceMenuOpen && (
+                        <div className="ml-4 border-l border-[var(--border-sidebar)] pl-2.5 py-1 space-y-0.5">
+                          {subItems.map((sub) => {
+                            const subActive =
+                              activeNavKey === 'intelligence' &&
+                              intelligenceSection === sub.key;
+                            return (
+                              <button
+                                key={sub.key}
+                                type="button"
+                                onClick={() => navigateIntelligenceSection(sub.key)}
+                                className={`w-full flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors cursor-pointer ${
+                                  subActive
+                                    ? 'bg-[var(--bg-sidebar-active-soft)] text-[var(--text-sidebar-subactive)] font-medium'
+                                    : 'text-[var(--text-sidebar-muted)] hover:bg-[var(--bg-sidebar-hover)] hover:text-white'
+                                }`}
+                              >
+                                <span className="truncate">{sub.label}</span>
+                                {typeof sub.count === 'number' && sub.count > 0 && (
+                                  <span
+                                    className={`text-[11px] tabular-nums shrink-0 ${
+                                      sub.highlight
+                                        ? 'font-semibold text-amber-300'
+                                        : 'text-[var(--text-sidebar-muted)]'
+                                    }`}
+                                  >
+                                    {sub.count}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+                return (
+                  <div key={item.key} className="contents">
+                    {groupHeading}
+                    <button
+                      type="button"
+                      onClick={() => navigateTo(item.key)}
+                      className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] font-medium transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[var(--bg-sidebar-active)] text-[var(--text-sidebar-active)]'
+                          : 'text-[var(--text-sidebar)] hover:bg-[var(--bg-sidebar-hover)]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </nav>
+
+            <div className="px-3 pt-2 pb-3 border-t border-[var(--border-sidebar)] mt-auto space-y-2.5">
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={PUBLIC_STATIC_PATHS.home}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToPath(PUBLIC_STATIC_PATHS.home);
+                  }}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-[var(--text-sidebar-muted)] hover:bg-[var(--bg-sidebar-hover)] hover:text-white transition-colors"
+                >
+                  <Home className="h-3.5 w-3.5" aria-hidden="true" />
+                  Início
+                </a>
+                <a
+                  href={PUBLIC_STATIC_PATHS.docs}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateToPath(PUBLIC_STATIC_PATHS.docs);
+                  }}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-[var(--text-sidebar-muted)] hover:bg-[var(--bg-sidebar-hover)] hover:text-white transition-colors"
+                >
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  Docs
+                </a>
+              </div>
+              <ThemeSwitcher variant="sidebar" className="w-full" />
+              <div className="px-1 text-xs">
+                <p className="font-medium text-white truncate">{isSuperadmin ? 'Administração da plataforma' : activeOrg?.name}</p>
+                <p className="text-[var(--text-sidebar-muted)] truncate mt-0.5">
+                  {isSuperadmin ? 'Super Admin' : ROLE_LABELS[role]} · {user?.email}
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <PWAInstallButton />
+                <button
+                  type="button"
+                  onClick={() => logOutUser()}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-sidebar)] px-3 py-1.5 text-xs font-medium text-[var(--text-sidebar)] hover:bg-[var(--bg-sidebar-hover)] transition-colors cursor-pointer flex-1"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sair
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Column */}
+        <div className={activeNavKey === 'intelligence' ? 'flex-1 lg:pl-60 flex flex-col h-dvh min-h-0 min-w-0 overflow-hidden' : 'flex-1 lg:pl-60 flex flex-col min-h-screen min-w-0'}>
+          {/* Mobile utility strip. Primary mobile navigation stays in the bottom bar. */}
+          <header className="lg:hidden h-13 bg-surface border-b border-line px-4 flex items-center justify-between gap-3 sticky top-0 z-30">
+            <span className="font-display font-semibold text-ink tracking-tight">BaseTécnica</span>
+            <div className="flex items-center gap-1.5">
+              {!isSuperadmin && <button
+                type="button"
+                onClick={() => navigateTo('library')}
+                aria-label="Abrir Biblioteca"
+                title="Biblioteca"
+                className={`inline-flex h-10 w-10 items-center justify-center rounded-lg cursor-pointer ${
+                  activeNavKey === 'library'
+                    ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary-fg)]'
+                    : 'text-ink-muted hover:text-ink hover:bg-surface-hover'
+                }`}
+              >
+                <Library className="h-4 w-4" aria-hidden="true" />
+              </button>}
+              {!isSuperadmin && <button
+                type="button"
+                onClick={() => {
+                  setTutorialCategory(null);
+                  navigateTo('tutorials');
+                }}
+                aria-label="Abrir Academia"
+                title="Academia"
+                className={`inline-flex h-10 w-10 items-center justify-center rounded-lg cursor-pointer ${
+                  activeNavKey === 'tutorials'
+                    ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary-fg)]'
+                    : 'text-ink-muted hover:text-ink hover:bg-surface-hover'
+                }`}
+              >
+                <GraduationCap className="h-4 w-4" aria-hidden="true" />
+              </button>}
+              <ThemeSwitcher variant="compact" />
+              <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => logOutUser()}
+                aria-label="Sair da conta"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-ink-muted hover:text-ink hover:bg-surface-hover cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+          </header>
+
+          {!isSuperadmin && <>
+            <OfflineBanner
+              pendingCount={offlineQueue.filter((item) => item.status === 'pendente').length}
+              conflictCount={offlineQueue.filter((item) => item.status === 'conflito').length}
+            />
+            <OfflineConflictReview
+              items={offlineQueue}
+              onResolved={async () => {
+                await refreshQueue();
+                await refreshOrgData();
+              }}
+            />
+          </>}
+
+          {/* Main Viewport — Intelligence Center gets full edge-to-edge workspace width & height */}
+          {!isSuperadmin && activeNavKey === 'intelligence' && (
+            <div className="lg:hidden shrink-0 border-b border-line bg-surface px-3 py-2 flex items-center gap-2 overflow-x-auto">
+              <label htmlFor="mobile-intel-section" className="text-xs font-medium text-ink-muted whitespace-nowrap">
+                Central:
+              </label>
+              <select
+                id="mobile-intel-section"
+                value={intelligenceSection}
+                onChange={(e) => navigateIntelligenceSection(e.target.value as IntelligenceSection)}
+                className="flex-1 min-w-0 h-8 rounded-lg border border-line bg-surface-subtle px-2.5 text-xs font-medium text-ink"
+              >
+                <option value="chat">Conversas</option>
+                <option value="team">Equipe de especialistas</option>
+                <option value="activity">Atividades</option>
+                <option value="approvals">
+                  Aprovações{intelligenceCounts.pendingApprovals > 0 ? ` (${intelligenceCounts.pendingApprovals})` : ''}
+                </option>
+                <option value="history">Histórico</option>
+              </select>
+            </div>
+          )}
+          <main
+            className={
+              activeNavKey === 'intelligence' || (isSuperadmin && nav === 'platformChat')
+                ? 'flex-1 w-full max-w-none p-0 min-h-0 min-w-0 overflow-hidden'
+                : 'flex-1 p-4 sm:p-6 lg:p-7 pb-24 lg:pb-8 max-w-7xl w-full mx-auto'
+            }
+          >
+            {!isSuperadmin && activeNavKey !== 'intelligence' && (
+              <Breadcrumbs items={breadcrumbItems} onNavigate={navigateToPath} />
+            )}
+
+            {isSuperadmin && nav === 'platformChat' ? (
+              <PlatformChatWorkspace currentUserName={user.displayName || user.email || 'Super Admin'} />
+            ) : isSuperadmin ? (
+              <SuperAdminWorkspace section={nav} onNavigate={(key) => navigateTo(key as NavKey)} currentUserName={user.displayName || user.email || 'Super Admin'} />
+            ) : loadingOrgData &&
+            jobs.length === 0 &&
+            clients.length === 0 &&
+            properties.length === 0 ? (
+              <div className="rounded-xl border border-line bg-surface p-10 text-center text-sm text-ink-muted">
+                Carregando registros da organização...
+              </div>
+            ) : domainRoute.kind === 'operacao_overview' ? (
+              <div className="space-y-4">
+                {demoSeedResult && (
+                  <AlertBanner
+                    tone={demoSeedResult.failures.length > 0 ? 'warning' : 'success'}
+                    onClose={() => setDemoSeedResult(null)}
+                  >
+                    {demoSeedResult.failures.length > 0
+                      ? demoSeedResult.failures.join(' · ')
+                      : 'Dados de demonstração carregados com sucesso.'}
+                  </AlertBanner>
+                )}
+                <OperacaoOverviewPage
+                  orgId={activeOrgRequired.id}
+                  orgName={activeOrgRequired.name}
+                  clients={clients}
+                  projects={projects}
+                  projectLinks={projectLinks}
+                  properties={properties}
+                  jobs={jobs}
+                  documents={allDocuments}
+                  evidence={allEvidence}
+                  canCreateClient={hasPermission(role, 'clients.write')}
+                  canCreateProject={hasPermission(role, 'clients.write') || hasPermission(role, 'jobs.create')}
+                  canCreateJob={hasPermission(role, 'jobs.create')}
+                  canManageDemo={hasPermission(role, 'org.manage')}
+                  loadingDemo={loadingDemo}
+                  onLoadDemo={handleLoadDemo}
+                  onNavigate={navigateToPath}
+                  onOpenNewJobWizard={() => handleCreateJob(null)}
+                  onRefresh={refreshOrgData}
+                />
+              </div>
+            ) : domainRoute.kind === 'operacao_clients' ? (
+              <ClientesListPage
+                clients={clients}
+                projects={projects}
+                projectLinks={projectLinks}
+                properties={properties}
+                jobs={jobs}
+                canWrite={hasPermission(role, 'clients.write')}
+                onNavigate={navigateToPath}
+              />
+            ) : domainRoute.kind === 'operacao_client_new' ? (
+              <ClienteFormPage
+                orgId={activeOrgRequired.id}
+                canWrite={hasPermission(role, 'clients.write')}
+                onNavigate={navigateToPath}
+                onRefresh={refreshOrgData}
+              />
+            ) : domainRoute.kind === 'operacao_client_detail' ? (
+              <ClienteDetailPage
+                orgId={activeOrgRequired.id}
+                clientId={domainRoute.clientId}
+                clients={clients}
+                projects={projects}
+                projectLinks={projectLinks}
+                properties={properties}
+                jobs={jobs}
+                documents={allDocuments}
+                evidence={allEvidence}
+                canWriteClient={hasPermission(role, 'clients.write')}
+                canDeleteClient={hasPermission(role, 'clients.write') && hasPermission(role, 'org.manage')}
+                canCreateProject={hasPermission(role, 'clients.write') || hasPermission(role, 'jobs.create')}
+                onNavigate={navigateToPath}
+                onRefresh={refreshOrgData}
+              />
+            ) : domainRoute.kind === 'operacao_project_detail' ? (
+              <ProjetoWorkspacePage
+                orgId={activeOrgRequired.id}
+                projectId={domainRoute.projectId}
+                activeTab={domainRoute.tab}
+                projects={projects}
+                projectLinks={projectLinks}
+                clients={clients}
+                properties={properties}
+                jobs={jobs}
+                professionals={professionals}
+                documents={allDocuments}
+                evidence={allEvidence}
+                canWriteProject={hasPermission(role, 'clients.write') || hasPermission(role, 'jobs.create')}
+                canWriteProperty={hasPermission(role, 'properties.write')}
+                canCreateJob={hasPermission(role, 'jobs.create')}
+                canWriteDocument={hasPermission(role, 'documents.write')}
+                onNavigate={navigateToPath}
+                onRefresh={refreshOrgData}
+              />
+            ) : domainRoute.kind === 'operacao_property_detail' ? (
+              <ImovelDetailPage
+                orgId={activeOrgRequired.id}
+                propertyId={domainRoute.propertyId}
+                activeTab={domainRoute.tab}
+                properties={properties}
+                jobs={jobs}
+                documents={allDocuments}
+                evidence={allEvidence}
+                canWriteProperty={hasPermission(role, 'properties.write')}
+                canWriteDocument={hasPermission(role, 'documents.write')}
+                canCreateJob={hasPermission(role, 'jobs.create')}
+                onNavigate={navigateToPath}
+                onRefresh={refreshOrgData}
+              />
+            ) : domainRoute.kind === 'operacao_job_detail' ? (
+              <TrabalhoDetailPage
+                org={activeOrgRequired}
+                role={role}
+                jobId={domainRoute.jobId}
+                activeTab={domainRoute.tab}
+                jobs={jobs}
+                clients={clients}
+                properties={properties}
+                professionals={professionals}
+                templates={templates}
+                onNavigate={navigateToPath}
+                onRefresh={refreshOrgData}
+                onQueueChanged={refreshQueue}
+              />
+            ) : domainRoute.kind === 'conhecimento_library' ? (
+              <ConhecimentoLibraryPage
+                orgId={activeOrgRequired.id}
+                role={role}
+                templates={templates}
+                onRefresh={refreshOrgData}
+              />
+            ) : domainRoute.kind === 'inteligencia_section' ? (
+              <IntelligenceCenterView
+                org={activeOrgRequired}
+                role={role}
+                currentUserName={user.displayName || user.email || 'Você'}
+                properties={properties}
+                jobs={jobs}
+                activeSection={intelligenceSection}
+                onSectionChange={navigateIntelligenceSection}
+                onCountsChange={setIntelligenceCounts}
+                initialPropertyId={null}
+                onOpenPropertyDossier={openPropertyDossier}
+              />
+            ) : domainRoute.kind === 'academia_courses' ? (
+              <TutorialsView
+                org={activeOrgRequired}
+                userId={user.uid}
+                initialCategory={tutorialCategory}
+                onSelectCategory={setTutorialCategory}
+                onNavigateToSection={(target) =>
+                  navigateTo(
+                    target === 'team' ||
+                      target === 'settings' ||
+                      target === 'intelligence' ||
+                      target === 'dashboard'
+                      ? target
+                      : 'clients',
+                  )
+                }
+              />
+            ) : domainRoute.kind === 'administracao_team' ? (
+              <TeamAndAuditView
+                org={activeOrgRequired}
+                role={role}
+                currentUserUid={user.uid}
+                members={members}
+                professionals={professionals}
+                auditLogs={auditLogs}
+                onRefresh={refreshOrgData}
+              />
+            ) : (
+              <SettingsView
+                org={activeOrgRequired}
+                role={role}
+                templates={templates}
+                onRefresh={refreshOrgData}
+              />
+            )}
+          </main>
+
+          {showJobOnboarding && (
+            <JobCreationOnboarding
+              orgId={activeOrgRequired.id}
+              clients={clients}
+              properties={properties}
+              professionals={professionals}
+              initialModality={onboardingInitialModality}
+              initialPropertyId={onboardingInitialPropertyId}
+              onClose={() => {
+                setShowJobOnboarding(false);
+                setOnboardingInitialModality(null);
+                setOnboardingInitialPropertyId(null);
+              }}
+              onCreated={handleJobCreated}
+            />
+          )}
+        </div>
+
+        {/* Compact icon-only global shortcut to Intelligence chat */}
+        {!isSuperadmin && !intelligenceOpen && activeNavKey !== 'intelligence' && (
+          <button
+            type="button"
+            onClick={() => setIntelligenceOpen(true)}
+            aria-label="Abrir Central de Inteligência"
+            title="Central de Inteligência"
+            className="fixed z-40 bottom-20 right-4 lg:bottom-6 lg:right-6 inline-flex h-11 w-11 items-center justify-center rounded-full bg-brand text-white shadow-md hover:bg-brand-hover transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] cursor-pointer"
+          >
+            <BrainCircuit className="h-5 w-5" aria-hidden="true" />
+          </button>
+        )}
+
+        {/* Full-height collaborative chat overlay */}
+        {!isSuperadmin && intelligenceOpen && (
+          <div
+            className="fixed inset-0 z-[60] bg-[var(--bg-overlay)] lg:p-4 flex justify-end"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Central de Inteligência"
+          >
+            <section className="flex h-full w-full flex-col overflow-hidden bg-surface shadow-2xl lg:max-w-5xl lg:rounded-2xl lg:border lg:border-line">
+              <div className="flex h-13 shrink-0 items-center justify-between border-b border-line bg-surface px-4">
+                <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                  <BrainCircuit className="h-4 w-4 text-brand-ink" />
+                  <span>Central de Inteligência</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIntelligenceOpen(false)}
+                  aria-label="Fechar Central de Inteligência"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-hover hover:text-ink transition-colors cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 bg-canvas">
+                <IntelligenceCenterView
+                  org={activeOrgRequired}
+                  role={role}
+                  currentUserName={user.displayName || user.email || 'Você'}
+                  properties={properties}
+                  jobs={jobs}
+                  initialPropertyId={null}
+                  onOpenPropertyDossier={openPropertyDossier}
+                  compact
+                />
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* Mobile Bottom Tab Bar — exactly 5 destinations matching grid-cols-5 */}
+        <nav
+          aria-label="Navegação móvel"
+          className={`lg:hidden fixed bottom-0 inset-x-0 z-40 min-h-16 pb-safe bg-surface/95 backdrop-blur-md border-t border-line ${isSuperadmin ? 'flex overflow-x-auto' : 'grid grid-cols-5'}`}
+        >
+          {visibleMobileNav.map((item) => {
+            const Icon = item.icon;
+            const active = activeNavKey === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => navigateTo(item.key)}
+                className={`flex flex-col items-center justify-center gap-1 min-h-16 px-2 text-[11px] font-medium transition-colors cursor-pointer ${isSuperadmin ? 'min-w-[84px] shrink-0' : ''} ${
+                  active ? 'text-brand-ink' : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Icon className="h-5 w-5 shrink-0" />
+                <span className="truncate max-w-full">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+    </ErrorBoundary>
   );
 }
+// FirstAccessOnboarding (integrado ao JobCreationOnboarding)

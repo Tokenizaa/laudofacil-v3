@@ -1,11 +1,89 @@
 import 'dotenv/config';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
-import { calcularAvaliacaoNBR14653, calcularRossHeidecke } from './src/domains/engenharia/nbr14653';
-import type { AgentDepartmentId, ElementoComparativo } from './src/shared/types/domain';
+import type { MemberRole, MarketSearchCriteria } from './src/types/domain.ts';
+import type { RawMarketListing } from './src/engine/marketResearchEngine.ts';
+import {
+  createAiAuthMiddleware,
+  createSlidingWindowRateLimiter,
+  createSupabaseUserAuthMiddleware,
+  getSupabaseServerConfigSummary,
+  type AiAuthContext,
+  type MemberLookupResult,
+  type VerifiedCaller,
+} from './src/server/aiSecurity.ts';
+import {
+  getAiRouterConfig,
+  listAiProviderStatuses,
+  runAiModelRouter,
+  type AiModelExecutor,
+  type AiRouterConfig,
+} from './src/server/aiRouter.ts';
+import { retrieveGroundedEvidence, type RagInputRecord } from './src/server/ragEngine.ts';
+import { lookupAndGeocodeBrazilianAddress } from './src/server/geocodeService.ts';
+import {
+  executeNationalMarketSearch,
+  listNationalMarketProviderStatuses,
+} from './src/server/nationalMarketResearch.ts';
+import { collectPublicDemoPropertyListings } from './src/server/nationalMarketCollectors.ts';
+import {
+  getSupabasePublicRuntimeConfig,
+  isSupabaseAdminConfigured,
+  isSupabaseServerConfigured,
+} from './src/server/supabaseAdmin.ts';
+import {
+  handleAgentsCatalog,
+  handleAgentsChat,
+  handleAgentsExecuteTask,
+  handleAgentsPlan,
+  handleOnboardingGuide,
+  handleOperationalChatInterpret,
+} from './src/server/agentApiHandlers.ts';
+import {
+  handleDocumentAdminStatus,
+  handleGetAgentDocument,
+  handleListAgentDocuments,
+  handleListDocumentVersions,
+  handleRestoreDocumentVersion,
+  handleSaveDocumentVersion,
+} from './src/server/agentDocumentHandlers.ts';
+import {
+  handleCreateKnowledgeSource,
+  handleDeleteKnowledgeDocument,
+  handleDocumentSignedUrl,
+  handleGetKnowledgeDocument,
+  handleKnowledgeCrawlRun,
+  handleKnowledgeCrawlStatus,
+  handleKnowledgeSearch,
+  handleListKnowledgeDocuments,
+  handleListKnowledgeSources,
+  handleReindexDocument,
+  handleUpdateKnowledgeSource,
+} from './src/server/knowledgeApiHandlers.ts';
+import {
+  handleCreateKnowledgeLegalSource,
+  handleDeleteKnowledgeLegalDocument,
+  handleGetKnowledgeLegalDocument,
+  handleLegalCrawlRun,
+  handleLegalCrawlStatus,
+  handleLegalCrossSearch,
+  handleLegalDocumentSignedUrl,
+  handleLegalSearch,
+  handleListKnowledgeLegalDocuments,
+  handleListKnowledgeLegalSources,
+  handleListLegalDocumentVersions,
+  handleReindexLegalDocument,
+  handleUpdateKnowledgeLegalSource,
+} from './src/server/knowledgeLegalApiHandlers.ts';
+import {
+  integrationsHealth,
+  livenessHealth,
+  readinessHealth,
+} from './src/lib/healthChecks.ts';
+import { getSupabaseAdminClient } from './src/server/supabaseAdmin.ts';
+import type { VerifiedUserAuthContext } from './src/server/aiSecurity.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,396 +91,651 @@ const __dirname = path.dirname(__filename);
 const PORT = 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Shared Gemini fallback client (server-side only, never exposed to client)
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-}
-
-interface AIChatRequestBody {
-  mensagem: string;
-  agente: {
-    id: string;
-    nome: string;
-    departamento_id: AgentDepartmentId;
-    especialidade: string;
-    is_coordenador: boolean;
-    instrucoes_sistema: string;
-    modelo_preferencial: string;
-    suporta_visao: boolean;
-  };
-  projetoContexto?: {
-    codigo: string;
-    titulo: string;
-    norma_principal: string;
-    cliente_nome?: string;
-    imovel_titulo?: string;
-    area_privativa_m2?: number;
-    resumo_calculo?: string;
-    documentos_resumo?: string;
-  };
-  ragChunks: Array<{
-    source_id: string;
-    codigo_referencia: string;
-    secao: string;
-    conteudo: string;
-  }>;
-  historicoRecente?: Array<{ autor: string; conteudo: string }>;
-}
-
-interface StructuredAIResult {
-  resposta: string;
-  delegacoes: Array<{
-    departamento_id: AgentDepartmentId;
-    agente_nome: string;
-    motivo: string;
-  }>;
-  provedor_ia: 'nvidia_nim' | 'gemini_fallback';
-  modelo_utilizado: string;
-}
-
-const VALID_DEPARTMENTS: AgentDepartmentId[] = [
-  'direcao_coordenacao',
-  'pesquisa_mercado',
-  'engenharia_avaliacoes',
-  'documentacao_evidencias',
-  'normas_conformidade',
-  'vistorias_pericias',
-  'laudos_producao',
-  'auditoria_qualidade',
+const READ_ROLES: ReadonlyArray<MemberRole> = [
+  'owner',
+  'admin',
+  'gestor',
+  'revisor',
+  'profissional',
+  'avaliador',
+  'perito',
 ];
+const MARKET_ROLES: ReadonlyArray<MemberRole> = ['owner', 'admin', 'gestor', 'revisor'];
+const ADMIN_ROLES: ReadonlyArray<MemberRole> = ['owner', 'admin'];
 
-function buildSystemInstruction(body: AIChatRequestBody): string {
-  const ragBlock =
-    body.ragChunks.length > 0
-      ? body.ragChunks
-          .map(
-            (c, i) =>
-              `[FONTE ${i + 1}: ${c.codigo_referencia} — ${c.secao}]\n${c.conteudo}`
-          )
-          .join('\n\n')
-      : 'Nenhum trecho específico recuperado da base para esta consulta.';
-
-  const projBlock = body.projetoContexto
-    ? `PROJETO EM CONTEXTO:
-- Código: ${body.projetoContexto.codigo}
-- Título: ${body.projetoContexto.titulo}
-- Norma principal: ${body.projetoContexto.norma_principal}
-- Cliente: ${body.projetoContexto.cliente_nome ?? 'N/I'}
-- Imóvel: ${body.projetoContexto.imovel_titulo ?? 'N/I'} (${body.projetoContexto.area_privativa_m2 ?? 0} m²)
-- Resumo Determinístico do Cálculo: ${body.projetoContexto.resumo_calculo ?? 'Sem cálculo ativo ainda.'}
-- Documentação anexada: ${body.projetoContexto.documentos_resumo ?? 'Nenhum documento informado.'}`
-    : 'NENHUM PROJETO ESPECÍFICO SELECIONADO (consulta geral da plataforma).';
-
-  return `Você é "${body.agente.nome}" (Departamento: ${body.agente.departamento_id}) na plataforma SaaS LaudoImob (Engenharia de Avaliações e Perícias Imobiliárias).
-
-INSTRUÇÕES PERSISTIDAS DO AGENTE:
-${body.agente.instrucoes_sistema}
-
-REGRAS TÉCNICAS OBRIGATÓRIAS:
-1. Responda sempre em Português do Brasil com tom técnico, claro, objetivo e profissional.
-2. Consulte prioritariamente as FONTES DA BASE DE CONHECIMENTO abaixo. Nunca invente normas, números de artigos, fórmulas ou dados de mercado.
-3. Cálculos matemáticos são EXCLUSIVAMENTE determinísticos (fornecidos pelo motor NBR 14653). Nunca estime ou invente valores monetários diferentes dos informados no contexto.
-4. Quando citar uma norma presente nas fontes, mencione explicitamente seu código (ex.: NBR 14653-2:2011) e seção.
-5. Se você for o Coordenador (${body.agente.is_coordenador ? 'SIM' : 'NÃO'}), indique até 2 delegações pertinentes em "delegacoes" usando apenas os IDs de departamento válidos: ${VALID_DEPARTMENTS.join(', ')}. Se não for coordenador ou não precisar delegar, retorne "delegacoes": [].
-
-${projBlock}
-
-FONTES DA BASE DE CONHECIMENTO (RAG):
-${ragBlock}`;
-}
-
-async function callNvidiaNIM(
-  body: AIChatRequestBody,
-  systemInstruction: string
-): Promise<StructuredAIResult | null> {
-  const apiKey = process.env.NVIDIA_API_KEY?.trim();
-  if (!apiKey) return null;
-
-  const baseUrl = (process.env.NVIDIA_BASE_URL || 'https://integrate.nvidia.com/v1').replace(/\/+$/, '');
-  const model = body.agente.suporta_visao
-    ? process.env.NVIDIA_VISION_MODEL || 'nvidia/llama-3.2-11b-vision-instruct'
-    : process.env.NVIDIA_TEXT_MODEL || body.agente.modelo_preferencial || 'nvidia/llama-3.1-nemotron-70b-instruct';
-
-  const historyText = (body.historicoRecente ?? [])
-    .slice(-4)
-    .map((m) => `${m.autor}: ${m.conteudo}`)
-    .join('\n');
-
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        {
-          role: 'system',
-          content: `${systemInstruction}\n\nResponda estritamente em JSON válido no formato: {"resposta": "...", "delegacoes": [{"departamento_id": "...", "agente_nome": "...", "motivo": "..."}]}`,
-        },
-        {
-          role: 'user',
-          content: historyText ? `Histórico recente:\n${historyText}\n\nSolicitação atual:\n${body.mensagem}` : body.mensagem,
-        },
-      ],
-      temperature: 0.2,
-      max_tokens: 900,
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`NVIDIA NIM respondeu com status ${response.status}`);
+const AUTO_SEARCH_RUNS = new Map<
+  string,
+  {
+    runId: string;
+    orgId: string;
+    status: string;
+    createdAt: number;
+    result?: unknown;
+    error?: string;
   }
+>();
 
-  const data = (await response.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const raw = data.choices?.[0]?.message?.content?.trim() ?? '';
-  if (!raw) throw new Error('Resposta vazia do provedor NVIDIA NIM.');
+const AUTO_SEARCH_TTL_MS = 30 * 60 * 1000;
+const AUTO_SEARCH_MAX_ENTRIES = 500;
 
-  try {
-    const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/, '').trim();
-    const parsed = JSON.parse(cleaned) as {
-      resposta?: string;
-      delegacoes?: Array<{ departamento_id: AgentDepartmentId; agente_nome: string; motivo: string }>;
-    };
-    const delegacoesValidas = Array.isArray(parsed.delegacoes)
-      ? parsed.delegacoes.filter((d) => VALID_DEPARTMENTS.includes(d.departamento_id))
-      : [];
-    return {
-      resposta: parsed.resposta || raw,
-      delegacoes: delegacoesValidas.slice(0, 3),
-      provedor_ia: 'nvidia_nim',
-      modelo_utilizado: model,
-    };
-  } catch {
-    return {
-      resposta: raw,
-      delegacoes: [],
-      provedor_ia: 'nvidia_nim',
-      modelo_utilizado: model,
-    };
+function pruneAutoSearchRuns(now = Date.now()): void {
+  for (const [id, entry] of AUTO_SEARCH_RUNS.entries()) {
+    if (now - entry.createdAt > AUTO_SEARCH_TTL_MS) {
+      AUTO_SEARCH_RUNS.delete(id);
+    }
   }
-}
-
-async function callGeminiFallback(
-  body: AIChatRequestBody,
-  systemInstruction: string
-): Promise<StructuredAIResult> {
-  const ai = getGeminiClient();
-  if (!ai) {
-    throw new Error(
-      'Nenhum provedor de IA configurado no servidor. Defina NVIDIA_API_KEY ou GEMINI_API_KEY nas configurações de ambiente.'
+  if (AUTO_SEARCH_RUNS.size > AUTO_SEARCH_MAX_ENTRIES) {
+    const sorted = Array.from(AUTO_SEARCH_RUNS.entries()).sort(
+      (a, b) => a[1].createdAt - b[1].createdAt,
     );
+    const excess = AUTO_SEARCH_RUNS.size - AUTO_SEARCH_MAX_ENTRIES;
+    for (let i = 0; i < excess; i++) {
+      AUTO_SEARCH_RUNS.delete(sorted[i][0]);
+    }
   }
+}
 
-  const historyText = (body.historicoRecente ?? [])
-    .slice(-4)
-    .map((m) => `${m.autor}: ${m.conteudo}`)
-    .join('\n');
+export interface CreateAppOptions {
+  verifyToken?: (idToken: string) => Promise<VerifiedCaller>;
+  lookupMember?: (params: {
+    orgId: string;
+    uid: string;
+    idToken: string;
+  }) => Promise<MemberLookupResult>;
+  aiRouterConfig?: AiRouterConfig;
+  aiExecutor?: AiModelExecutor;
+  demoPropertyCollector?: (criteria: MarketSearchCriteria) => Promise<RawMarketListing[]>;
+  attachVite?: boolean;
+}
 
-  const prompt = historyText
-    ? `Histórico recente da conversa:\n${historyText}\n\nNova solicitação do usuário:\n${body.mensagem}`
-    : body.mensagem;
-
-  const model = 'gemini-helium';
-  const interaction = await ai.interactions.create({
-    model,
-    system_instruction: systemInstruction,
-    input: prompt,
-    store: false,
-    generation_config: { thinking_level: 'minimal' },
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          resposta: {
-            type: 'string',
-            description: 'Resposta técnica clara e bem estruturada em Português do Brasil citando fontes quando pertinente.',
-          },
-          delegacoes: {
-            type: 'array',
-            description: 'Lista de até 2 delegações recomendadas a departamentos especialistas.',
-            items: {
-              type: 'object',
-              properties: {
-                departamento_id: { type: 'string' },
-                agente_nome: { type: 'string' },
-                motivo: { type: 'string' },
-              },
-              required: ['departamento_id', 'agente_nome', 'motivo'],
-            },
-          },
-        },
-        required: ['resposta', 'delegacoes'],
-      },
-    },
-  });
-
-  const rawText = interaction.output_text?.trim();
-  if (!rawText) {
-    throw new Error('O provedor de IA não retornou conteúdo textual.');
-  }
-
-  const parsed = JSON.parse(rawText) as {
-    resposta?: string;
-    delegacoes?: Array<{ departamento_id: string; agente_nome: string; motivo: string }>;
-  };
-
-  const delegacoesValidas = (parsed.delegacoes ?? [])
-    .filter((d): d is { departamento_id: AgentDepartmentId; agente_nome: string; motivo: string } =>
-      VALID_DEPARTMENTS.includes(d.departamento_id as AgentDepartmentId)
-    )
-    .slice(0, 3);
-
-  return {
-    resposta: parsed.resposta || rawText,
-    delegacoes: delegacoesValidas,
-    provedor_ia: 'gemini_fallback',
-    modelo_utilizado: model,
+function makeMethodNotAllowed(allow: string) {
+  return (_req: Request, res: Response) => {
+    res.setHeader('Allow', allow);
+    res.status(405).json({
+      code: 'METHOD_NOT_ALLOWED',
+      error: `Método não permitido. Utilize: ${allow}.`,
+    });
   };
 }
 
-async function startServer() {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function getAuthContext(res: Response): AiAuthContext | undefined {
+  return res.locals.aiAuth as AiAuthContext | undefined;
+}
+
+export async function createApp(options: CreateAppOptions = {}): Promise<express.Express> {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
 
-  // Health & integration availability (booleans only, zero secrets)
+  // Handle malformed JSON bodies cleanly on /api/*
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (
+      err instanceof SyntaxError &&
+      'body' in (err as { body?: unknown }) &&
+      req.path.startsWith('/api/')
+    ) {
+      res.status(400).json({
+        code: 'INVALID_JSON',
+        error: 'Corpo da requisição JSON inválido ou malformado.',
+      });
+      return;
+    }
+    next(err);
+  });
+
+  const limiter = createSlidingWindowRateLimiter({ maxRequests: 60, windowMs: 60_000 });
+  const aiRouterConfig = options.aiRouterConfig ?? getAiRouterConfig();
+  const demoCollector = options.demoPropertyCollector ?? collectPublicDemoPropertyListings;
+
+  const makeAuth = (allowedRoles: ReadonlyArray<MemberRole>) =>
+    createAiAuthMiddleware({
+      allowedRoles,
+      limiter,
+      verifyToken: options.verifyToken,
+      lookupMember: options.lookupMember,
+    });
+
+  const userOnlyAuth = createSupabaseUserAuthMiddleware({
+    limiter,
+    verifyToken: options.verifyToken,
+  });
+
+  // Public liveness health check (never depends on external services)
   app.get('/api/health', (_req: Request, res: Response) => {
+    const live = livenessHealth();
+    const supabase = getSupabaseServerConfigSummary();
     res.json({
-      ok: true,
-      supabase_project_id: 'feokrnmcqfgumlhqdaov',
-      supabase_configured: Boolean(
-        process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY
-      ),
-      nvidia_nim_configured: Boolean(process.env.NVIDIA_API_KEY?.trim()),
-      gemini_fallback_configured: Boolean(
-        process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-      ),
-      extrator_producao_configured: Boolean(process.env.IMOVEL_EXTRACTOR_URL?.trim()),
+      ...live,
+      supabaseConfigured: supabase.configured,
+      supabaseAdminConfigured: supabase.adminConfigured,
+      aiProvidersConfigured: listAiProviderStatuses(aiRouterConfig).some((p) => p.configured),
     });
   });
 
-  // Deterministic NBR 14653-2 server calculation endpoint
-  app.post('/api/calculos/nbr14653', (req: Request, res: Response) => {
-    try {
-      const { elementos, areaAvaliandoM2, criterioSaneamento } = req.body as {
-        elementos?: ElementoComparativo[];
-        areaAvaliandoM2?: number;
-        criterioSaneamento?: 'chauvenet' | 'iqr_30' | 'nenhum';
-      };
-
-      if (!Array.isArray(elementos) || typeof areaAvaliandoM2 !== 'number' || areaAvaliandoM2 <= 0) {
-        res.status(400).json({ error: 'Parâmetros inválidos: forneça lista de elementos e área positiva.' });
-        return;
-      }
-
-      const resultado = calcularAvaliacaoNBR14653(
-        elementos,
-        areaAvaliandoM2,
-        criterioSaneamento ?? 'chauvenet'
-      );
-      res.json({ resultado });
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Erro ao executar cálculo determinístico.',
-      });
-    }
+  // Public readiness check (reports dependency health without secrets)
+  app.get('/api/health/ready', async (_req: Request, res: Response) => {
+    const ready = await readinessHealth();
+    res.status(ready.status === 'ok' ? 200 : 503).json(ready);
   });
 
-  app.post('/api/calculos/ross-heidecke', (req: Request, res: Response) => {
-    try {
-      const { valorNovo, idadeAnos, vidaUtilAnos, conservacao, residualPct } = req.body as {
-        valorNovo: number;
-        idadeAnos: number;
-        vidaUtilAnos: number;
-        conservacao: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H';
-        residualPct?: number;
-      };
-      if (typeof valorNovo !== 'number' || valorNovo <= 0 || typeof vidaUtilAnos !== 'number' || vidaUtilAnos <= 0) {
-        res.status(400).json({ error: 'Informe valor de novo e vida útil positivos.' });
-        return;
-      }
-      res.json({
-        resultado: calcularRossHeidecke(valorNovo, idadeAnos ?? 0, vidaUtilAnos, conservacao ?? 'C', residualPct ?? 0.2),
-      });
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Erro ao calcular depreciação Ross-Heidecke.',
-      });
-    }
+  // Admin-only detailed integration health check
+  app.get('/api/health/integrations', makeAuth(ADMIN_ROLES), async (_req: Request, res: Response) => {
+    const status = await integrationsHealth();
+    res.json(status);
   });
 
-  // Multi-provider AI orchestration (NVIDIA NIM first, Gemini Interactions API fallback)
-  app.post('/api/ai/chat', async (req: Request, res: Response) => {
-    const body = req.body as AIChatRequestBody | undefined;
-    if (!body?.mensagem || typeof body.mensagem !== 'string' || !body.agente?.nome) {
-      res.status(400).json({ error: 'Informe mensagem e agente válidos.' });
+  // Public browser-safe runtime config (never exposes secrets)
+  app.get('/api/config', (_req: Request, res: Response) => {
+    const publicConfig = getSupabasePublicRuntimeConfig();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      configured: isSupabaseServerConfigured(),
+      adminConfigured: isSupabaseAdminConfigured(),
+      supabase: publicConfig
+        ? { url: publicConfig.url, anonKey: publicConfig.anonKey }
+        : null,
+    });
+  });
+
+  // AI Providers status (GET & POST)
+  const providersHandler = (_req: Request, res: Response) => {
+    const providers = listAiProviderStatuses(aiRouterConfig);
+    const geminiEntry = providers.find((p) => p.providerId === 'gemini_secondary');
+    res.json({
+      providers,
+      geminiFallbackEnabled: Boolean(
+        geminiEntry?.configured && aiRouterConfig.geminiApiKey && aiRouterConfig.nvidiaApiKey === undefined
+      ),
+    });
+  };
+  app.get('/api/ai/providers', makeAuth(READ_ROLES), providersHandler);
+  app.post('/api/ai/providers', makeAuth(READ_ROLES), providersHandler);
+
+  // AI Assist endpoint
+  app.post('/api/ai/assist', makeAuth(MARKET_ROLES), async (req: Request, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+    if (!prompt) {
+      res.status(400).json({ error: 'Informe um prompt válido para assistência técnica.' });
       return;
     }
 
-    const systemInstruction = buildSystemInstruction(body);
+    const task = typeof body.task === 'string' ? body.task : 'revisar_texto';
+    const context = isPlainObject(body.context) ? body.context : {};
+    const result = await runAiModelRouter(
+      {
+        task,
+        systemInstruction:
+          'Você é um assistente técnico de engenharia de avaliações (ABNT NBR 14653). Responda de forma objetiva, auditável e baseada apenas nos dados fornecidos.',
+        userPrompt: `${prompt}\n\nContexto:\n${JSON.stringify(context)}`,
+        evidenceCount: Math.max(1, Object.keys(context).length),
+        requireEvidence: false,
+      },
+      { config: aiRouterConfig, executor: options.aiExecutor }
+    );
 
-    try {
-      let result: StructuredAIResult | null = null;
-      if (process.env.NVIDIA_API_KEY?.trim()) {
-        try {
-          result = await callNvidiaNIM(body, systemInstruction);
-        } catch (nvidiaErr) {
-          console.warn('[AI Orchestrator] NVIDIA NIM indisponível, acionando fallback:', nvidiaErr);
+    if (result.status !== 'success') {
+      res.status(502).json({
+        error: result.errorMessage || 'Nenhum provedor de IA disponível para responder.',
+        execution: {
+          task,
+          status: result.status,
+          selectedProviderId: result.selectedProviderId,
+          attempts: result.attempts,
+        },
+      });
+      return;
+    }
+
+    res.json({
+      text: result.text || '',
+      execution: {
+        task,
+        status: result.status,
+        selectedProviderId: result.selectedProviderId,
+        selectedModel: result.selectedModel,
+        usedFallback: result.usedFallback,
+        evidenceCount: Math.max(1, Object.keys(context).length),
+      },
+    });
+  });
+  app.all('/api/ai/assist', makeMethodNotAllowed('POST'));
+
+  // AI Template structure analyzer
+  app.post('/api/ai/analyze-template', makeAuth(ADMIN_ROLES), async (req: Request, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    const rawText = typeof body.rawText === 'string' ? body.rawText.trim() : '';
+    if (rawText.length < 15) {
+      res.status(400).json({ error: 'Envie um texto de modelo com pelo menos 15 caracteres.' });
+      return;
+    }
+    const result = await runAiModelRouter(
+      {
+        task: 'estruturar_modelo',
+        systemInstruction:
+          'Extraia a estrutura de seções do modelo de laudo em JSON com chaves suggestedName, sections (array de {number, title, content, required}) e notes.',
+        userPrompt: rawText,
+        expectJson: true,
+        evidenceCount: 1,
+        requireEvidence: false,
+      },
+      { config: aiRouterConfig, executor: options.aiExecutor }
+    );
+    if (result.status !== 'success') {
+      res.status(502).json({ error: result.errorMessage || 'Falha ao analisar modelo.' });
+      return;
+    }
+    let proposal: unknown = result.parsedJson;
+    if (!proposal && result.text) {
+      try {
+        proposal = JSON.parse(result.text);
+      } catch {
+        proposal = { suggestedName: 'Modelo Analisado', sections: [], notes: result.text };
+      }
+    }
+    res.json({ proposal });
+  });
+  app.all('/api/ai/analyze-template', makeMethodNotAllowed('POST'));
+
+  // RAG retrieval endpoint
+  app.post('/api/rag/retrieve', makeAuth(READ_ROLES), async (req: Request, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    const query = typeof body.query === 'string' ? body.query.trim() : '';
+    const records = Array.isArray(body.records) ? (body.records as RagInputRecord[]) : [];
+    if (!query) {
+      res.status(400).json({ error: 'Informe uma consulta válida para recuperação de evidências.' });
+      return;
+    }
+    const result = await retrieveGroundedEvidence(records, {
+      query,
+      subjectCategory:
+        typeof body.subjectCategory === 'string' ? (body.subjectCategory as any) : undefined,
+      subjectType: typeof body.subjectType === 'string' ? body.subjectType : undefined,
+      subjectCity: typeof body.subjectCity === 'string' ? body.subjectCity : undefined,
+      excludeDemo: body.excludeDemo === true,
+      topK: typeof body.topK === 'number' ? body.topK : 10,
+    });
+    res.json(result);
+  });
+  app.all('/api/rag/retrieve', makeMethodNotAllowed('POST'));
+
+  // Market providers & search
+  const marketProvidersHandler = (req: Request, res: Response) => {
+    const city =
+      typeof req.query.city === 'string'
+        ? req.query.city
+        : typeof req.body?.city === 'string'
+        ? req.body.city
+        : undefined;
+    const state =
+      typeof req.query.state === 'string'
+        ? req.query.state
+        : typeof req.body?.state === 'string'
+        ? req.body.state
+        : undefined;
+    res.json({ providers: listNationalMarketProviderStatuses(city, state) });
+  };
+  app.get('/api/market/providers', makeAuth(MARKET_ROLES), marketProvidersHandler);
+  app.post('/api/market/providers', makeAuth(MARKET_ROLES), marketProvidersHandler);
+
+  app.post('/api/market/search', makeAuth(MARKET_ROLES), async (req: Request, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    if (!isPlainObject(body.criteria)) {
+      res.status(400).json({ error: 'Informe os critérios de pesquisa (criteria).' });
+      return;
+    }
+    const result = await executeNationalMarketSearch(body.criteria as unknown as MarketSearchCriteria);
+    res.json(result);
+  });
+
+  app.post('/api/market/auto-search', makeAuth(MARKET_ROLES), async (req: Request, res: Response) => {
+    const auth = getAuthContext(res);
+    const body = isPlainObject(req.body) ? req.body : {};
+    if (!isPlainObject(body.criteria)) {
+      res.status(400).json({ error: 'Informe os critérios para pesquisa automática.' });
+      return;
+    }
+    pruneAutoSearchRuns();
+    const runId = `prun_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const entry = {
+      runId,
+      orgId: auth?.orgId ?? '',
+      status: 'em_execucao',
+      createdAt: Date.now(),
+    };
+    AUTO_SEARCH_RUNS.set(runId, entry);
+    void executeNationalMarketSearch(body.criteria as unknown as MarketSearchCriteria)
+      .then((result) => {
+        AUTO_SEARCH_RUNS.set(runId, { ...entry, status: result.lifecycleStatus, result });
+      })
+      .catch((err) => {
+        AUTO_SEARCH_RUNS.set(runId, {
+          ...entry,
+          status: 'falha_temporaria',
+          error: err instanceof Error ? err.message : 'Falha na coleta automática.',
+        });
+      });
+    res.status(202).json({ runId, status: 'em_execucao' });
+  });
+
+  app.post(
+    '/api/market/auto-search/status',
+    makeAuth(MARKET_ROLES),
+    (req: Request, res: Response) => {
+      const auth = getAuthContext(res);
+      const body = isPlainObject(req.body) ? req.body : {};
+      const runId = typeof body.runId === 'string' ? body.runId.trim() : '';
+      if (!runId) {
+        res.status(400).json({ error: 'Informe runId para consultar o andamento.' });
+        return;
+      }
+      const entry = AUTO_SEARCH_RUNS.get(runId);
+      if (!entry || (auth && entry.orgId && entry.orgId !== auth.orgId)) {
+        res.status(404).json({
+          code: 'AUTO_SEARCH_RUN_NOT_FOUND',
+          status: 'falha_temporaria',
+          runId,
+          error: 'Execução de pesquisa não encontrada ou expirada.',
+        });
+        return;
+      }
+      res.json(entry);
+    }
+  );
+
+  // Random public demo property selector (never fabricates fictional listings)
+  app.post(
+    '/api/demo/random-property',
+    makeAuth(ADMIN_ROLES),
+    async (req: Request, res: Response) => {
+      const body = isPlainObject(req.body) ? req.body : {};
+      const criteria = isPlainObject(body.criteria)
+        ? (body.criteria as unknown as MarketSearchCriteria)
+        : ({ city: 'São Paulo', state: 'SP', propertyType: 'Apartamento' } as MarketSearchCriteria);
+      try {
+        const listings = await demoCollector(criteria);
+        if (!Array.isArray(listings) || listings.length === 0) {
+          res.status(404).json({
+            code: 'DEMO_PROPERTY_NOT_FOUND',
+            error:
+              'Nenhum anúncio público compatível foi localizado. Nenhum dado fictício foi usado como substituto.',
+          });
+          return;
         }
+        const selected = listings[Math.floor(Math.random() * listings.length)];
+        res.json({
+          isDemo: true,
+          demoPurpose: 'afericao_da_plataforma',
+          property: {
+            title: selected.title,
+            area: selected.area,
+            totalPrice: selected.totalPrice,
+            city: selected.city,
+            state: selected.state,
+            address: selected.address,
+            neighborhood: selected.neighborhood,
+            zipCode: selected.zipCode,
+            propertyType: selected.propertyType,
+            propertyCategory: selected.propertyCategory,
+            bedrooms: selected.bedrooms,
+            bathrooms: selected.bathrooms,
+          },
+          source: {
+            name: selected.sourceName,
+            url: selected.listingUrl,
+            dataNature: selected.dataNature,
+            transactionType: selected.transactionType,
+          },
+          selection: {
+            strategy: 'random',
+            candidateCount: listings.length,
+          },
+        });
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Falha ao consultar anúncios públicos.',
+        });
       }
+    }
+  );
 
-      if (!result) {
-        result = await callGeminiFallback(body, systemInstruction);
-      }
-
+  // Geocode lookup
+  app.post('/api/geocode/lookup', makeAuth(MARKET_ROLES), async (req: Request, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    try {
+      const result = await lookupAndGeocodeBrazilianAddress({
+        zipCode:
+          typeof body.zipCode === 'string'
+            ? body.zipCode
+            : typeof body.cep === 'string'
+            ? body.cep
+            : undefined,
+        street:
+          typeof body.street === 'string'
+            ? body.street
+            : typeof body.address === 'string'
+            ? body.address
+            : undefined,
+        streetNumber: typeof body.streetNumber === 'string' ? body.streetNumber : undefined,
+        neighborhood: typeof body.neighborhood === 'string' ? body.neighborhood : undefined,
+        city: typeof body.city === 'string' ? body.city : undefined,
+        state: typeof body.state === 'string' ? body.state : undefined,
+      });
       res.json(result);
     } catch (err) {
-      console.error('[AI Orchestrator] Falha ao processar solicitação:', err);
       res.status(502).json({
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Falha de comunicação com os provedores de IA.',
+        error: err instanceof Error ? err.message : 'Falha na geocodificação.',
       });
     }
   });
 
-  if (!isProduction) {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+  // Multi-agent endpoints
+  app.get('/api/agents/catalog', makeAuth(READ_ROLES), async (_req: Request, res: Response) => {
+    const auth = getAuthContext(res);
+    const catalog = await handleAgentsCatalog(auth?.orgId ?? '');
+    res.json({
+      ...catalog,
+      provider: {
+        ...catalog.provider,
+        geminiFallbackEnabled: false,
+      },
     });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.use((_req: Request, res: Response) => {
-      const indexFile = path.join(distPath, 'index.html');
-      if (fs.existsSync(indexFile)) {
-        res.sendFile(indexFile);
-      } else {
-        res.status(404).send('Build de produção não encontrado.');
+  });
+
+  app.post('/api/agents/plan', makeAuth(MARKET_ROLES), async (req: Request, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    const out = await handleAgentsPlan(body);
+    res.status(out.status).json(out.payload);
+  });
+
+  app.post(
+    '/api/agents/execute-task',
+    makeAuth(MARKET_ROLES),
+    async (req: Request, res: Response) => {
+      const auth = getAuthContext(res);
+      const body = isPlainObject(req.body) ? req.body : {};
+      const out = await handleAgentsExecuteTask(body, {
+        orgId: auth?.orgId ?? '',
+        uid: auth?.uid ?? '',
+        role: auth?.role ?? 'consulta',
+      });
+      res.status(out.status).json(out.payload);
+    }
+  );
+
+  app.post('/api/agents/chat', makeAuth(MARKET_ROLES), async (req: Request, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    const out = await handleAgentsChat(body);
+    res.status(out.status).json(out.payload);
+  });
+
+  app.post(
+    '/api/agents/operate',
+    makeAuth(MARKET_ROLES),
+    async (req: Request, res: Response) => {
+      const body = isPlainObject(req.body) ? req.body : {};
+      const out = await handleOperationalChatInterpret(body);
+      res.status(out.status).json(out.payload);
+    }
+  );
+
+  app.post('/api/agents/onboarding-guide', userOnlyAuth, async (req: Request, res: Response) => {
+    const body = isPlainObject(req.body) ? req.body : {};
+    const verified = res.locals.verifiedUser as VerifiedUserAuthContext | undefined;
+    const out = await handleOnboardingGuide(body, {
+      uid: verified?.uid ?? '',
+      orgId: verified?.orgId,
+      mode: verified?.mode ?? 'pre_org',
+    });
+    res.status(out.status).json(out.payload);
+  });
+
+  // Agent documents versioning
+  app.get('/api/agents/documents/status', makeAuth(ADMIN_ROLES), handleDocumentAdminStatus);
+  app.get('/api/agents/documents', makeAuth(READ_ROLES), handleListAgentDocuments);
+  app.get('/api/agents/documents/:docId', makeAuth(READ_ROLES), handleGetAgentDocument);
+  app.get(
+    '/api/agents/documents/:docId/versions',
+    makeAuth(READ_ROLES),
+    handleListDocumentVersions
+  );
+  app.post(
+    '/api/agents/documents/:docId/versions',
+    makeAuth(ADMIN_ROLES),
+    handleSaveDocumentVersion
+  );
+  app.post(
+    '/api/agents/documents/:docId/restore',
+    makeAuth(ADMIN_ROLES),
+    handleRestoreDocumentVersion
+  );
+
+  // Knowledge Library & RAG endpoints (Phase 4)
+  app.get('/api/knowledge/sources', makeAuth(READ_ROLES), handleListKnowledgeSources);
+  app.post('/api/knowledge/sources', makeAuth(ADMIN_ROLES), handleCreateKnowledgeSource);
+  app.patch('/api/knowledge/sources/:sourceId', makeAuth(ADMIN_ROLES), handleUpdateKnowledgeSource);
+  app.all('/api/knowledge/sources', makeMethodNotAllowed('GET, POST'));
+
+  app.get('/api/knowledge/documents', makeAuth(READ_ROLES), handleListKnowledgeDocuments);
+  app.get('/api/knowledge/documents/:documentId', makeAuth(READ_ROLES), handleGetKnowledgeDocument);
+  app.get('/api/knowledge/documents/:documentId/signed-url', makeAuth(READ_ROLES), handleDocumentSignedUrl);
+  app.post('/api/knowledge/documents/:documentId/reindex', makeAuth(ADMIN_ROLES), handleReindexDocument);
+  app.delete('/api/knowledge/documents/:documentId', makeAuth(ADMIN_ROLES), handleDeleteKnowledgeDocument);
+
+  app.post('/api/knowledge/search', makeAuth(READ_ROLES), handleKnowledgeSearch);
+  app.all('/api/knowledge/search', makeMethodNotAllowed('POST'));
+
+  app.post('/api/knowledge/crawl/run', makeAuth(ADMIN_ROLES), handleKnowledgeCrawlRun);
+  app.get('/api/knowledge/crawl/status', makeAuth(ADMIN_ROLES), handleKnowledgeCrawlStatus);
+
+  // Legal Knowledge Library & Cross-RAG endpoints (Phase 4)
+  app.get('/api/legal/sources', makeAuth(READ_ROLES), handleListKnowledgeLegalSources);
+  app.post('/api/legal/sources', makeAuth(ADMIN_ROLES), handleCreateKnowledgeLegalSource);
+  app.patch('/api/legal/sources/:sourceId', makeAuth(ADMIN_ROLES), handleUpdateKnowledgeLegalSource);
+  app.all('/api/legal/sources', makeMethodNotAllowed('GET, POST'));
+
+  app.get('/api/legal/documents', makeAuth(READ_ROLES), handleListKnowledgeLegalDocuments);
+  app.get('/api/legal/documents/:documentId', makeAuth(READ_ROLES), handleGetKnowledgeLegalDocument);
+  app.get('/api/legal/documents/:documentId/versions', makeAuth(READ_ROLES), handleListLegalDocumentVersions);
+  app.get('/api/legal/documents/:documentId/signed-url', makeAuth(READ_ROLES), handleLegalDocumentSignedUrl);
+  app.post('/api/legal/documents/:documentId/reindex', makeAuth(ADMIN_ROLES), handleReindexLegalDocument);
+  app.delete('/api/legal/documents/:documentId', makeAuth(ADMIN_ROLES), handleDeleteKnowledgeLegalDocument);
+
+  app.post('/api/legal/search', makeAuth(READ_ROLES), handleLegalSearch);
+  app.all('/api/legal/search', makeMethodNotAllowed('POST'));
+
+  app.post('/api/legal/cross-search', makeAuth(READ_ROLES), handleLegalCrossSearch);
+  app.all('/api/legal/cross-search', makeMethodNotAllowed('POST'));
+
+  app.post('/api/legal/crawl/run', makeAuth(ADMIN_ROLES), handleLegalCrawlRun);
+  app.get('/api/legal/crawl/status', makeAuth(ADMIN_ROLES), handleLegalCrawlStatus);
+
+  // Platform super-admin chat (verifies superadmin role when admin DB is active)
+  app.post('/api/platform/chat', userOnlyAuth, async (req: Request, res: Response) => {
+    const verified = res.locals.verifiedUser as VerifiedUserAuthContext | undefined;
+    if (!verified?.uid) {
+      res.status(401).json({ error: 'Autenticação obrigatória.' });
+      return;
+    }
+    if (isSupabaseAdminConfigured()) {
+      const db = getSupabaseAdminClient();
+      const { data: profile, error } = await db
+        .from('user_profiles')
+        .select('status, is_superadmin')
+        .eq('id', verified.uid)
+        .maybeSingle();
+      if (error || !profile?.is_superadmin || profile.status === 'suspenso') {
+        res.status(403).json({
+          code: 'SUPERADMIN_REQUIRED',
+          error: 'Acesso restrito a administradores da plataforma.',
+        });
+        return;
       }
+    }
+    const body = isPlainObject(req.body) ? req.body : {};
+    const out = await handleAgentsChat({
+      message: typeof body.message === 'string' ? body.message : '',
     });
+    res.status(out.status).json(out.payload);
+  });
+
+  // Structured 404 for unknown /api/* routes
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({
+      code: 'API_ROUTE_NOT_FOUND',
+      error: 'Rota de API não encontrada.',
+    });
+  });
+
+  if (options.attachVite) {
+    if (!isProduction) {
+      const { createServer: createViteServer } = await import('vite');
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distPath = path.resolve(__dirname, 'dist');
+      app.use(express.static(distPath));
+      app.use((_req: Request, res: Response) => {
+        const indexFile = path.join(distPath, 'index.html');
+        if (fs.existsSync(indexFile)) {
+          res.sendFile(indexFile);
+        } else {
+          res.status(404).send('Build de produção não encontrado.');
+        }
+      });
+    }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`LaudoImob server rodando em http://localhost:${PORT}`);
-  });
+  return app;
 }
 
-startServer().catch((err) => {
-  console.error('Erro fatal ao iniciar servidor LaudoImob:', err);
-  process.exit(1);
-});
+const isDirectEntry =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectEntry) {
+  createApp({ attachVite: true })
+    .then((app) => {
+      app.listen(PORT, '0.0.0.0', () => {
+        console.log(`BaseTécnica / LaudoImob rodando em http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Erro fatal ao iniciar servidor:', err);
+      process.exit(1);
+    });
+}
