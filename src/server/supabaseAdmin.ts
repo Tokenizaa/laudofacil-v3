@@ -22,11 +22,11 @@ function env(key: string): string {
 
 export function getSupabaseServerUrl(): string {
   // Never fall back to secrets in VITE_*; URL is public and safe as fallback only for server runtime compatibility.
-  return env('SUPABASE_URL');
+  return env('SUPABASE_URL') || env('VITE_SUPABASE_URL');
 }
 
 export function getSupabaseAnonServerKey(): string {
-  return env('SUPABASE_ANON_KEY') || env('SUPABASE_PUBLISHABLE_KEY');
+  return env('SUPABASE_ANON_KEY') || env('SUPABASE_PUBLISHABLE_KEY') || env('VITE_SUPABASE_ANON_KEY');
 }
 
 export function getSupabaseServiceRoleKey(): string {
