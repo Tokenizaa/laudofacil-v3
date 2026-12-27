@@ -1,0 +1,6 @@
+{
+  "name": "LaudoImob",
+  "description": "Plataforma SaaS para Engenharia de Avaliações e Perícias Imobiliárias (ABNT NBR 14653) com arquitetura multi-tenant, base de conhecimento técnica e agentes especializados.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
