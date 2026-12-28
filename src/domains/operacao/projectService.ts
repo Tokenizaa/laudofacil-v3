@@ -121,7 +121,6 @@ export async function createBusinessProjectWithClient(
   relationship = 'cliente',
 ): Promise<string> {
   if (!clientId.trim()) throw new Error('Selecione um cliente para vincular ao projeto.');
-  const uid = await requireAuthUid();
   const id = makeProjectId();
   try {
     const client = getSupabaseClient();
