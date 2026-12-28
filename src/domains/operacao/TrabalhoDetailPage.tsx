@@ -94,20 +94,25 @@ export function TrabalhoDetailPage({
 
   const loadWorkspaceData = useCallback(async () => {
     if (!job) return;
-    const [ins, fnd, pho, smp, cal, rep] = await Promise.all([
-      listInspections(org.id, job.id).catch(() => []),
-      listFindings(org.id, job.id).catch(() => []),
-      listPhotos(org.id, job.id).catch(() => []),
-      listSamples(org.id, job.id).catch(() => []),
-      listCalculations(org.id, job.id).catch(() => []),
-      listReports(org.id, job.id).catch(() => []),
+    const results = await Promise.allSettled([
+      listInspections(org.id, job.id),
+      listFindings(org.id, job.id),
+      listPhotos(org.id, job.id),
+      listSamples(org.id, job.id),
+      listCalculations(org.id, job.id),
+      listReports(org.id, job.id),
     ]);
-    setInspections(ins);
-    setFindings(fnd);
-    setPhotos(pho);
-    setSamples(smp);
-    setCalculations(cal);
-    setReports(rep);
+    const [ins, fnd, pho, smp, cal, rep] = results;
+    if (ins.status === 'fulfilled') setInspections(ins.value);
+    if (fnd.status === 'fulfilled') setFindings(fnd.value);
+    if (pho.status === 'fulfilled') setPhotos(pho.value);
+    if (smp.status === 'fulfilled') setSamples(smp.value);
+    if (cal.status === 'fulfilled') setCalculations(cal.value);
+    if (rep.status === 'fulfilled') setReports(rep.value);
+    const failed = results.filter((item) => item.status === 'rejected');
+    setError(failed.length
+      ? `Falha ao carregar ${failed.length} conjunto(s) de dados do trabalho. Atualize a página ou tente novamente.`
+      : null);
   }, [org.id, job?.id]);
 
   useEffect(() => {
