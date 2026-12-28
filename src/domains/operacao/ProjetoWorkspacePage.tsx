@@ -1374,13 +1374,7 @@ export function ProjetoWorkspacePage({
             )}
           </Card>
 
-          <ContextualAssistantCard
-            orgId={orgId}
-            contextLabel={project.name}
-            suggestedQuery={`${project.name} NBR 14653 avaliação vistoria`}
-            onOpenIntelligence={() => onNavigate('/inteligencia/conversas')}
-            onOpenLibrary={() => onNavigate('/conhecimento/biblioteca')}
-          />
+
         </div>
       )}
 
