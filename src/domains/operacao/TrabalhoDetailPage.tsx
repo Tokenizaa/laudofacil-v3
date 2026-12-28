@@ -43,7 +43,6 @@ import {
   type TechnicalReport,
 } from '../../types/domain';
 import { JOB_STATUS_TONES } from './operacaoModel';
-import { ContextualAssistantCard } from '../inteligencia/ContextualAssistantCard';
 
 interface TrabalhoDetailPageProps {
   org: Organization;
@@ -346,13 +345,7 @@ export function TrabalhoDetailPage({
             </Card>
           </div>
 
-          <ContextualAssistantCard
-            orgId={org.id}
-            contextLabel={job.title}
-            suggestedQuery={`${MODALITY_LABELS[job.modality]} ${property?.city ?? ''} NBR 14653 NBR 13752`}
-            onOpenIntelligence={() => onNavigate('/inteligencia/conversas')}
-            onOpenLibrary={() => onNavigate('/conhecimento/biblioteca')}
-          />
+
         </div>
       )}
 
