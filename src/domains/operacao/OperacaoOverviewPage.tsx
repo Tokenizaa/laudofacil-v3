@@ -96,12 +96,8 @@ export function OperacaoOverviewPage({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const activeProjects = projects.filter(
-    (p) => p.status !== 'archived' && p.status !== 'cancelled',
-  );
-  const openJobs = jobs.filter(
-    (j) => !['emitido', 'retificado', 'aprovado'].includes(j.status),
-  );
+  const activeProjects = projects.filter((p) => ['planning', 'active', 'on_hold'].includes(p.status));
+  const openJobs = jobs.filter((j) => !['emitido', 'retificado'].includes(j.status));
   const pendingDocs = documents.filter(
     (d) => d.conferenceStatus === 'pendente' || d.conferenceStatus === 'inconsistente',
   ).length;
@@ -119,7 +115,7 @@ export function OperacaoOverviewPage({
     (document) => document.conferenceStatus === 'pendente' || document.conferenceStatus === 'inconsistente',
   );
 
-  const attentionItems = [
+  const allAttentionItems = [
     ...projectsNeedingProperty.map((project) => ({
       id: `project-${project.id}`,
       title: 'Projeto sem imóvel cadastrado',
@@ -153,7 +149,8 @@ export function OperacaoOverviewPage({
         href,
       };
     }),
-  ].slice(0, 8);
+  ];
+  const attentionItems = allAttentionItems.slice(0, 8);
 
   const activityContext = (log: AuditLog): string => {
     const type = log.entityType.toLowerCase();
@@ -276,7 +273,7 @@ export function OperacaoOverviewPage({
           </Card>
           <Card className="p-4 space-y-1">
             <p className="text-[13px] font-medium text-[var(--text-muted)]">Pendências identificadas</p>
-            <p className="bt-kpi-value">{attentionItems.length}</p>
+            <p className="bt-kpi-value">{allAttentionItems.length}</p>
           </Card>
         </div>
       </section>
