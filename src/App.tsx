@@ -169,7 +169,7 @@ const SUPERADMIN_MOBILE_NAV: Array<{ key: NavKey; shortLabel: string; icon: type
 const MOBILE_NAV: Array<{ key: NavKey; shortLabel: string; icon: typeof LayoutDashboard; href: string }> = [
   { key: 'dashboard', shortLabel: 'Painel', icon: LayoutDashboard, href: '/operacao/visao-geral' },
   { key: 'clients', shortLabel: 'Clientes', icon: Users, href: '/operacao/clientes' },
-    { key: 'team', shortLabel: 'Equipe', icon: ShieldCheck, href: '/administracao/equipe' },
+  { key: 'team', shortLabel: 'Equipe', icon: ShieldCheck, href: '/administracao/equipe' },
   { key: 'settings', shortLabel: 'Ajustes', icon: Settings, href: '/administracao/configuracoes' },
 ];
 
@@ -1674,10 +1674,10 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Bottom Tab Bar — exactly 5 destinations matching grid-cols-5 */}
+        {/* Mobile primary navigation — four operational destinations */}
         <nav
           aria-label="Navegação móvel"
-          className={`lg:hidden fixed bottom-0 inset-x-0 z-40 min-h-16 pb-safe bg-surface/95 backdrop-blur-md border-t border-line ${isSuperadmin ? 'flex overflow-x-auto' : 'grid grid-cols-5'}`}
+          className={`lg:hidden fixed bottom-0 inset-x-0 z-40 min-h-16 pb-safe bg-surface/95 backdrop-blur-md border-t border-line ${isSuperadmin ? 'flex overflow-x-auto' : 'grid grid-cols-4'}`}
         >
           {visibleMobileNav.map((item) => {
             const Icon = item.icon;
