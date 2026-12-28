@@ -180,6 +180,8 @@ export function buildDomainPath(route: DomainRoute): string {
       return '/administracao/configuracoes';
     case 'academia_courses':
       return '/academia/cursos';
+    case 'domain_not_found':
+      return route.path;
   }
 }
 
@@ -300,6 +302,8 @@ export function getRouteBreadcrumbs(
       return [{ label: 'Administração' }, { label: 'Configurações' }];
     case 'academia_courses':
       return [{ label: 'Academia' }, { label: 'Cursos e tutoriais' }];
+    case 'domain_not_found':
+      return [{ label: 'Página não encontrada' }];
   }
 }
 
