@@ -660,7 +660,7 @@ export function PropertyMarketResearchSection({
                         )}
                       </td>
                       <td className="px-2.5 py-2.5 text-right">
-                        {canWrite && c.reviewStatus !== 'incorporado' && c.reviewStatus !== 'descartado' && (
+                        {canWrite && !c.isDemo && c.reviewStatus !== 'incorporado' && c.reviewStatus !== 'descartado' && (
                           <button
                             type="button"
                             onClick={() => {
