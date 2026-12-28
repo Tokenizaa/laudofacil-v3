@@ -114,7 +114,7 @@ export function MarketResearchPanel({
     } finally {
       setLoadingSaved(false);
     }
-  }, [orgId, job.id]);
+  }, [orgId, job.id, property?.id]);
 
   const loadProviders = useCallback(async () => {
     try {
