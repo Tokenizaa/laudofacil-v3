@@ -153,11 +153,11 @@ const SIDEBAR_NAV: Array<{
 }> = [
   { key: 'dashboard', label: 'Visão geral', icon: LayoutDashboard, group: 'OPERAÇÃO', href: '/operacao/visao-geral' },
   { key: 'clients', label: 'Clientes', icon: Users, group: 'OPERAÇÃO', href: '/operacao/clientes' },
-  { key: 'library', label: 'Biblioteca', icon: Library, group: 'CONHECIMENTO', href: '/conhecimento/biblioteca' },
-  { key: 'intelligence', label: 'Inteligência', icon: BrainCircuit, group: 'INTELIGÊNCIA', href: '/inteligencia/conversas' },
-  { key: 'team', label: 'Equipe e acessos', icon: ShieldCheck, group: 'ADMINISTRAÇÃO', href: '/administracao/equipe' },
-  { key: 'settings', label: 'Configurações', icon: Settings, group: 'ADMINISTRAÇÃO', href: '/administracao/configuracoes' },
-  { key: 'tutorials', label: 'Academia', icon: GraduationCap, group: 'ACADEMIA', href: '/academia/cursos' },
+  { key: 'team', label: 'Equipe e acessos', icon: ShieldCheck, group: 'CONFIGURAÇÕES', href: '/administracao/equipe' },
+  { key: 'settings', label: 'Configurações da empresa', icon: Settings, group: 'CONFIGURAÇÕES', href: '/administracao/configuracoes' },
+  { key: 'library', label: 'Biblioteca técnica', icon: Library, group: 'RECURSOS', href: '/conhecimento/biblioteca' },
+  { key: 'intelligence', label: 'Central de inteligência', icon: BrainCircuit, group: 'RECURSOS', href: '/inteligencia/conversas' },
+  { key: 'tutorials', label: 'Academia', icon: GraduationCap, group: 'RECURSOS', href: '/academia/cursos' },
 ];
 
 const SUPERADMIN_NAV: Array<{ key: NavKey; label: string; icon: typeof LayoutDashboard; group: string }> =
@@ -169,8 +169,7 @@ const SUPERADMIN_MOBILE_NAV: Array<{ key: NavKey; shortLabel: string; icon: type
 const MOBILE_NAV: Array<{ key: NavKey; shortLabel: string; icon: typeof LayoutDashboard; href: string }> = [
   { key: 'dashboard', shortLabel: 'Painel', icon: LayoutDashboard, href: '/operacao/visao-geral' },
   { key: 'clients', shortLabel: 'Clientes', icon: Users, href: '/operacao/clientes' },
-  { key: 'intelligence', shortLabel: 'Inteligência', icon: BrainCircuit, href: '/inteligencia/conversas' },
-  { key: 'team', shortLabel: 'Equipe', icon: ShieldCheck, href: '/administracao/equipe' },
+    { key: 'team', shortLabel: 'Equipe', icon: ShieldCheck, href: '/administracao/equipe' },
   { key: 'settings', shortLabel: 'Ajustes', icon: Settings, href: '/administracao/configuracoes' },
 ];
 
@@ -218,6 +217,7 @@ export default function App() {
   const [onboardingInitialPropertyId, setOnboardingInitialPropertyId] = useState<string | null>(null);
   const [intelligenceMenuOpen, setIntelligenceMenuOpen] = useState(false);
   const [tutorialsMenuOpen, setTutorialsMenuOpen] = useState(false);
+  const [resourceMenuOpen, setResourceMenuOpen] = useState(false);
   const [tutorialCategory, setTutorialCategory] = useState<TutorialCategoryId | null>(null);
   const [intelligenceSection, setIntelligenceSection] = useState<IntelligenceSection>('chat');
   const [intelligenceCounts, setIntelligenceCounts] = useState<IntelligenceMetaCounts>({
@@ -1064,6 +1064,26 @@ export default function App() {
                 const groupHeading = groupLabel && groupLabel !== previousGroup
                   ? <p className={`px-3 ${index === 0 ? 'pt-1' : 'pt-4'} pb-1 text-[10px] font-bold tracking-[.14em] text-[var(--text-sidebar-muted)]`}>{groupLabel}</p>
                   : null;
+                const isSecondaryResource = ['library', 'intelligence', 'tutorials'].includes(item.key);
+                const resourcesExpanded = resourceMenuOpen || ['library', 'intelligence', 'tutorials'].includes(activeNavKey);
+                if (!isSuperadmin && isSecondaryResource && !resourcesExpanded) {
+                  if (item.key !== 'library') return null;
+                  return (
+                    <div key="secondary-resources" className="space-y-0.5">
+                      {groupHeading}
+                      <button
+                        type="button"
+                        aria-expanded={resourceMenuOpen}
+                        onClick={() => setResourceMenuOpen(true)}
+                        className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] font-medium text-[var(--text-sidebar-muted)] hover:bg-[var(--bg-sidebar-hover)] hover:text-white transition-colors cursor-pointer"
+                      >
+                        <Library className="h-4 w-4 shrink-0" />
+                        <span className="flex-1 text-left">Mais recursos</span>
+                        <ChevronDown className="h-4 w-4 shrink-0" />
+                      </button>
+                    </div>
+                  );
+                }
                 if (!isSuperadmin && item.key === 'tutorials') {
                   return (
                     <div key={item.key} className="space-y-0.5">
@@ -1289,6 +1309,19 @@ export default function App() {
           <header className="lg:hidden h-13 bg-surface border-b border-line px-4 flex items-center justify-between gap-3 sticky top-0 z-30">
             <span className="font-display font-semibold text-ink tracking-tight">BaseTécnica</span>
             <div className="flex items-center gap-1.5">
+              {!isSuperadmin && <button
+                type="button"
+                onClick={() => navigateTo('intelligence')}
+                aria-label="Abrir Central de Inteligência"
+                title="Central de Inteligência"
+                className={`inline-flex h-10 w-10 items-center justify-center rounded-lg cursor-pointer ${
+                  activeNavKey === 'intelligence'
+                    ? 'bg-[var(--accent-primary-soft)] text-[var(--accent-primary-fg)]'
+                    : 'text-ink-muted hover:text-ink hover:bg-surface-hover'
+                }`}
+              >
+                <BrainCircuit className="h-4 w-4" aria-hidden="true" />
+              </button>}
               {!isSuperadmin && <button
                 type="button"
                 onClick={() => navigateTo('library')}
