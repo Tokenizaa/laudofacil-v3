@@ -114,6 +114,38 @@ export async function saveBusinessProject(
   }
 }
 
+export async function createBusinessProjectWithClient(
+  orgId: string,
+  input: SaveBusinessProjectInput,
+  clientId: string,
+  relationship = 'cliente',
+): Promise<string> {
+  if (!clientId.trim()) throw new Error('Selecione um cliente para vincular ao projeto.');
+  const uid = await requireAuthUid();
+  const id = makeProjectId();
+  try {
+    const client = getSupabaseClient();
+    const { data, error } = await client.rpc('create_business_project_with_client_atomic', {
+      p_org_id: orgId,
+      p_project_id: id,
+      p_name: input.name.trim(),
+      p_code: input.code?.trim() || null,
+      p_description: input.description?.trim() || null,
+      p_status: input.status ?? 'active',
+      p_start_date: input.startDate || null,
+      p_target_date: input.targetDate || null,
+      p_owner_uid: input.ownerUid || null,
+      p_client_id: clientId,
+      p_relationship: relationship,
+    });
+    if (error) throw error;
+    await logAudit(orgId, 'create', 'business_project', id, `Projeto "${input.name}" aberto e vinculado ao cliente na mesma transação.`);
+    return String(data || id);
+  } catch (err) {
+    handleSupabaseError(err, OperationType.WRITE, `business_projects/${id}`);
+  }
+}
+
 export async function updateBusinessProjectStatus(
   orgId: string,
   projectId: string,
