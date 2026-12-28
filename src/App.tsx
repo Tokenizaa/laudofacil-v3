@@ -1051,7 +1051,7 @@ export default function App() {
         <aside className="hidden lg:flex lg:flex-col lg:w-60 lg:fixed lg:inset-y-0 bg-[var(--bg-sidebar)] text-[var(--text-sidebar)] border-r border-[var(--border-sidebar)]">
           <div className="px-5 h-15 flex items-center border-b border-[var(--border-sidebar)] shrink-0">
             <span className="font-display text-[17px] font-semibold text-white tracking-tight">
-              BaseTécnica
+              LaudoFácil
             </span>
           </div>
 
@@ -1306,7 +1306,7 @@ export default function App() {
         <div className={activeNavKey === 'intelligence' ? 'flex-1 lg:pl-60 flex flex-col h-dvh min-h-0 min-w-0 overflow-hidden' : 'flex-1 lg:pl-60 flex flex-col min-h-screen min-w-0'}>
           {/* Mobile utility strip. Primary mobile navigation stays in the bottom bar. */}
           <header className="lg:hidden h-13 bg-surface border-b border-line px-4 flex items-center justify-between gap-3 sticky top-0 z-30">
-            <span className="font-display font-semibold text-ink tracking-tight">BaseTécnica</span>
+            <span className="font-display font-semibold text-ink tracking-tight">LaudoFácil</span>
             <div className="flex items-center gap-1.5">
               {!isSuperadmin && <button
                 type="button"
