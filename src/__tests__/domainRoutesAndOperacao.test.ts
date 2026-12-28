@@ -234,6 +234,14 @@ describe('domainRoutes & publicRoutes', () => {
     });
   });
 
+  it('returns an explicit not-found route for unknown domain paths', () => {
+    expect(parseDomainRoute('/operacao/nao-existe')).toEqual({
+      domain: 'not_found',
+      kind: 'domain_not_found',
+      path: '/operacao/nao-existe',
+    });
+  });
+
   it('builds hierarchical breadcrumbs for project, property, and job', () => {
     const projCrumbs = getRouteBreadcrumbs(
       { domain: 'operacao', kind: 'operacao_project_detail', projectId: 'prj-1', tab: 'imoveis' },
