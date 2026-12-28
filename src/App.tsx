@@ -1554,6 +1554,12 @@ export default function App() {
                 auditLogs={auditLogs}
                 onRefresh={refreshOrgData}
               />
+            ) : domainRoute.kind === 'domain_not_found' ? (
+              <Card className="mx-auto max-w-2xl p-8 text-center space-y-3">
+                <h1 className="text-xl font-semibold text-[var(--text-primary)]">Página não encontrada</h1>
+                <p className="text-sm text-[var(--text-muted)]">O endereço solicitado não corresponde a uma página disponível nesta área.</p>
+                <div><Button variant="primary" onClick={() => navigateToPath('/operacao/visao-geral')}>Voltar à operação</Button></div>
+              </Card>
             ) : (
               <SettingsView
                 org={activeOrgRequired}
