@@ -104,7 +104,7 @@ export function OperacaoOverviewPage({
   const unlinkedProperties = properties.filter((p) => !p.projectId);
   const unlinkedJobs = jobs.filter((j) => !j.projectId);
   const completedReports = jobs.filter((j) => j.status === 'emitido' || j.status === 'retificado');
-  const waitingJobs = jobs.filter((j) => j.status === 'planejamento' || j.status === 'revisao');
+  const waitingJobs = jobs.filter((j) => ['planejamento', 'revisao', 'aprovado'].includes(j.status));
   const projectsNeedingProperty = activeProjects.filter(
     (project) => !properties.some((property) => property.projectId === project.id),
   );
@@ -130,7 +130,7 @@ export function OperacaoOverviewPage({
     })),
     ...waitingJobs.map((job) => ({
       id: `job-${job.id}`,
-      title: job.status === 'revisao' ? 'Trabalho aguardando revisão' : 'Trabalho aguardando preparação',
+      title: job.status === 'revisao' ? 'Trabalho aguardando revisão' : job.status === 'aprovado' ? 'Laudo aprovado aguardando emissão' : 'Trabalho aguardando preparação',
       detail: job.title,
       href: buildDomainPath({ domain: 'operacao', kind: 'operacao_job_detail', jobId: job.id, tab: job.status === 'revisao' ? 'laudo' : 'resumo' }),
     })),
