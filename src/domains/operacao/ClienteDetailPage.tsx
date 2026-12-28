@@ -1,8 +1,6 @@
 import {
   ArrowLeft,
   ArrowRight,
-  Building2,
-  ClipboardCheck,
   FolderKanban,
   Plus,
   Save,
@@ -27,8 +25,6 @@ import { buildDomainPath } from '../../lib/domainRoutes';
 import { toUserFriendlyError } from '../../lib/userMessages';
 import {
   BRAZILIAN_STATES,
-  MODALITY_LABELS,
-  STATUS_LABELS,
   type BusinessProject,
   type Client,
   type Property,
@@ -39,7 +35,6 @@ import {
 import {
   buildProjectScopeSummary,
   getProjectsForClient,
-  JOB_STATUS_TONES,
   PROJECT_STATUS_LABELS,
   PROJECT_STATUS_TONES,
   type ProjectClientLink,
@@ -134,8 +129,6 @@ export function ClienteDetailPage({
   }
 
   const linkedProjects = getProjectsForClient(client.id, projects, projectLinks);
-  const directProperties = properties.filter((p) => p.clientId === client.id);
-  const directJobs = jobs.filter((j) => j.clientId === client.id);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -389,7 +382,7 @@ export function ClienteDetailPage({
 
             {linkedProjects.length === 0 ? (
               <p className="text-[14px] text-[var(--text-muted)] py-4">
-                Nenhum projeto aberto para este cliente. Clique em “Abrir projeto” para agrupar imóveis, trabalhos e documentos.
+                Nenhum projeto cadastrado para este cliente. Crie um projeto para iniciar o trabalho e organizar o imóvel e seus documentos.
               </p>
             ) : (
               <div className="divide-y divide-[var(--border-subtle)]">
@@ -439,76 +432,7 @@ export function ClienteDetailPage({
             )}
           </Card>
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            <Card className="p-5 space-y-3">
-              <div className="flex items-center gap-2 text-[var(--text-primary)]">
-                <Building2 className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
-                <h3 className="text-[15px] font-semibold">Imóveis ({directProperties.length})</h3>
-              </div>
-              {directProperties.length === 0 ? (
-                <p className="text-[13px] text-[var(--text-muted)]">Nenhum imóvel vinculado diretamente.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {directProperties.slice(0, 6).map((prop) => (
-                    <button
-                      key={prop.id}
-                      type="button"
-                      onClick={() =>
-                        onNavigate(
-                          buildDomainPath({
-                            domain: 'operacao',
-                            kind: 'operacao_property_detail',
-                            propertyId: prop.id,
-                            tab: 'visao_geral',
-                          }),
-                        )
-                      }
-                      className="w-full text-left text-[13px] py-1.5 px-2 rounded-md hover:bg-[var(--bg-surface-hover)] text-[var(--accent-primary-fg)] truncate cursor-pointer"
-                    >
-                      {prop.title}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </Card>
 
-            <Card className="p-5 space-y-3">
-              <div className="flex items-center gap-2 text-[var(--text-primary)]">
-                <ClipboardCheck className="h-4 w-4 text-[var(--text-muted)]" aria-hidden="true" />
-                <h3 className="text-[15px] font-semibold">Trabalhos ({directJobs.length})</h3>
-              </div>
-              {directJobs.length === 0 ? (
-                <p className="text-[13px] text-[var(--text-muted)]">Nenhum trabalho técnico registrado.</p>
-              ) : (
-                <div className="space-y-1.5">
-                  {directJobs.slice(0, 6).map((job) => (
-                    <button
-                      key={job.id}
-                      type="button"
-                      onClick={() =>
-                        onNavigate(
-                          buildDomainPath({
-                            domain: 'operacao',
-                            kind: 'operacao_job_detail',
-                            jobId: job.id,
-                            tab: 'resumo',
-                          }),
-                        )
-                      }
-                      className="w-full text-left text-[13px] py-1.5 px-2 rounded-md hover:bg-[var(--bg-surface-hover)] flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <span className="truncate font-medium text-[var(--text-primary)]">
-                        {job.title}
-                      </span>
-                      <StatusBadge tone={JOB_STATUS_TONES[job.status]} showIcon={false}>
-                        {MODALITY_LABELS[job.modality].split(' ')[0]} · {STATUS_LABELS[job.status]}
-                      </StatusBadge>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </Card>
-          </div>
         </div>
       </div>
 
