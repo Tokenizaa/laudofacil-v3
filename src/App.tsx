@@ -551,6 +551,7 @@ export default function App() {
     : (() => {
         switch (domainRoute.kind) {
           case 'operacao_overview':
+          case 'domain_not_found':
             return 'dashboard';
           case 'operacao_clients':
           case 'operacao_client_new':
