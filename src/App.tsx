@@ -575,6 +575,8 @@ export default function App() {
 
   const navigateTo = (key: NavKey) => {
     if (!canAccessNavKey(key)) return;
+    if (['library', 'intelligence', 'tutorials'].includes(key)) setResourceMenuOpen(true);
+    else setResourceMenuOpen(false);
     if (isSuperadmin) {
       setNav(key);
       return;
@@ -1061,28 +1063,25 @@ export default function App() {
                 const groupLabel = 'group' in item && typeof item.group === 'string' ? item.group : '';
                 const previousItem = visibleSidebarNav[index - 1];
                 const previousGroup = previousItem && 'group' in previousItem && typeof previousItem.group === 'string' ? previousItem.group : '';
-                const groupHeading = groupLabel && groupLabel !== previousGroup
-                  ? <p className={`px-3 ${index === 0 ? 'pt-1' : 'pt-4'} pb-1 text-[10px] font-bold tracking-[.14em] text-[var(--text-sidebar-muted)]`}>{groupLabel}</p>
-                  : null;
+                const groupHeading = groupLabel === 'RECURSOS' && !isSuperadmin
+                  ? (
+                    <button
+                      type="button"
+                      aria-expanded={resourceMenuOpen || ['library', 'intelligence', 'tutorials'].includes(activeNavKey)}
+                      onClick={() => setResourceMenuOpen((open) => !open)}
+                      className="w-full flex items-center justify-between px-3 pt-4 pb-1 text-[10px] font-bold tracking-[.14em] text-[var(--text-sidebar-muted)] hover:text-white cursor-pointer"
+                    >
+                      RECURSOS
+                      <ChevronDown className={`h-3.5 w-3.5 transition-transform ${resourceMenuOpen || ['library', 'intelligence', 'tutorials'].includes(activeNavKey) ? 'rotate-180' : ''}`} />
+                    </button>
+                  )
+                  : groupLabel && groupLabel !== previousGroup
+                    ? <p className={`px-3 ${index === 0 ? 'pt-1' : 'pt-4'} pb-1 text-[10px] font-bold tracking-[.14em] text-[var(--text-sidebar-muted)]`}>{groupLabel}</p>
+                    : null;
                 const isSecondaryResource = ['library', 'intelligence', 'tutorials'].includes(item.key);
                 const resourcesExpanded = resourceMenuOpen || ['library', 'intelligence', 'tutorials'].includes(activeNavKey);
                 if (!isSuperadmin && isSecondaryResource && !resourcesExpanded) {
-                  if (item.key !== 'library') return null;
-                  return (
-                    <div key="secondary-resources" className="space-y-0.5">
-                      {groupHeading}
-                      <button
-                        type="button"
-                        aria-expanded={resourceMenuOpen}
-                        onClick={() => setResourceMenuOpen(true)}
-                        className="w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] font-medium text-[var(--text-sidebar-muted)] hover:bg-[var(--bg-sidebar-hover)] hover:text-white transition-colors cursor-pointer"
-                      >
-                        <Library className="h-4 w-4 shrink-0" />
-                        <span className="flex-1 text-left">Mais recursos</span>
-                        <ChevronDown className="h-4 w-4 shrink-0" />
-                      </button>
-                    </div>
-                  );
+                  return item.key === 'library' ? <div key="secondary-resources">{groupHeading}</div> : null;
                 }
                 if (!isSuperadmin && item.key === 'tutorials') {
                   return (
