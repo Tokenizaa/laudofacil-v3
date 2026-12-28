@@ -499,46 +499,20 @@ export function ImovelDetailPage({
         </AlertBanner>
       )}
 
-      <div className="lg:hidden">
-        <label htmlFor="property-section" className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">
+      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+        <label htmlFor="property-section" className="text-sm font-medium text-[var(--text-secondary)] sm:shrink-0">
           Seção do imóvel
         </label>
         <Select
           id="property-section"
           value={activeTab}
           onChange={(e) => goTab(e.target.value as PropertyTab)}
-          className="w-full"
+          className="w-full sm:max-w-sm"
         >
           {TABS.map((tab) => (
             <option key={tab.key} value={tab.key}>{tab.label}</option>
           ))}
         </Select>
-      </div>
-
-      <div
-        role="tablist"
-        aria-label="Seções do imóvel"
-        className="hidden lg:flex items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] pb-px"
-      >
-        {TABS.map((t) => {
-          const active = activeTab === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => goTab(t.key)}
-              className={`whitespace-nowrap border-b-2 px-3.5 py-2.5 text-[14px] font-medium transition-colors cursor-pointer ${
-                active
-                  ? 'border-[var(--accent-primary)] text-[var(--accent-primary-fg)]'
-                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {t.label}
-            </button>
-          );
-        })}
       </div>
 
       {activeTab === 'visao_geral' && (
