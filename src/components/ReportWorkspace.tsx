@@ -5,7 +5,7 @@ import { generateTechnicalReportPdf } from '../engine/reportPdfEngine';
 import { validateReportReadinessForEmission } from '../engine/dossierIntelligence';
 import { discardUnissuedReportPdf, finalizeIssuedReportPdf, issueReportVersion, listReportVersions, listPropertyDocuments, listReports, saveReport, storeIssuedReportPdf } from '../lib/dataService';
 import { hasPermission } from '../lib/rbac';
-import { computeSha256Hex, triggerBrowserDownload } from '../lib/fileStorage';
+import { computeSha256Hex, loadOriginalFileBlob, triggerBrowserDownload } from '../lib/fileStorage';
 import {
   REPORT_STATUS_LABELS,
   type CalculationRecord,
@@ -171,7 +171,9 @@ export function ReportWorkspace({
         catch (cleanupError) { console.error('Falha ao limpar PDF de emissão não concluída:', cleanupError); }
       }
       console.error(err);
-      setFeedback(err instanceof Error ? `Não foi possível emitir o laudo: ${err.message}` : 'Sem permissão ou erro ao emitir versão do laudo.');
+      setFeedback(versionIssued
+        ? 'A versão foi emitida e o PDF original está preservado; houve uma falha ao atualizar a ficha documental. Atualize os dados e tente novamente.'
+        : err instanceof Error ? `Não foi possível emitir o laudo: ${err.message}` : 'Sem permissão ou erro ao emitir versão do laudo.');
     } finally { setSaving(false); }
   };
 
@@ -183,10 +185,28 @@ export function ReportWorkspace({
       const tpl = templates.find((t) => t.id === selectedTemplateId) || defaultTemplate;
       const reportObj: TechnicalReport = existing ?? { id: 'preview', title, templateId: tpl.id, templateVersion: tpl.version, normativeEdition: tpl.normativeEdition, status: 'rascunho', activeVersion: 1, locked: false, sections, responsibleName: responsible?.name, responsibleCouncil: responsible ? `${responsible.councilType} ${responsible.registrationNumber}` : undefined, artRrtNumber: artRrt, conclusions, createdBy: '' };
       const documents = property ? await listPropertyDocuments(org.id, property.id) : [];
-      const pdf = await generateTechnicalReportPdf({ organization: org, job, report: reportObj, client, property, samples, calculations, findings, photos, documents });
       const safeName = (job.code || 'laudo').replace(/[^a-zA-Z0-9_-]/g, '_');
-      triggerBrowserDownload(pdf.output('blob'), `LAUDO_${safeName}_v${reportObj.activeVersion}.pdf`);
-      setFeedback(existing?.locked ? `Laudo emitido v${reportObj.activeVersion} baixado.` : 'Prévia do laudo PDF baixada. Esta versão ainda não está emitida oficialmente.');
+      if (existing?.locked) {
+        const issuedFile = documents.find((doc) =>
+          doc.reportId === existing.id && doc.versionNumber === existing.activeVersion &&
+          doc.storagePath && doc.storageBackend !== 'metadata_only'
+        );
+        if (!issuedFile?.storagePath) {
+          throw new Error('O PDF original desta versão emitida não foi localizado no dossiê. Não será gerada uma cópia substituta de uma versão imutável.');
+        }
+        const original = await loadOriginalFileBlob({
+          storageBackend: issuedFile.storageBackend,
+          storagePath: issuedFile.storagePath,
+        });
+        triggerBrowserDownload(original, issuedFile.originalFileName || `LAUDO_${safeName}_v${existing.activeVersion}.pdf`);
+        setFeedback(`PDF original do laudo emitido v${existing.activeVersion} baixado.`);
+        return;
+      }
+      const pdf = await generateTechnicalReportPdf({
+        organization: org, job, report: reportObj, client, property, samples, calculations, findings, photos, documents,
+      });
+      triggerBrowserDownload(pdf.output('blob'), `LAUDO_PREVIA_${safeName}_v${reportObj.activeVersion}.pdf`);
+      setFeedback('Prévia do laudo PDF baixada. Esta versão ainda não está emitida oficialmente.');
     } catch (err) { console.error(err); setFeedback(err instanceof Error ? `Falha ao gerar PDF: ${err.message}` : 'Falha ao gerar PDF do laudo.'); }
     finally { setExportingPdf(false); }
   };
