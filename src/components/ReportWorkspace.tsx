@@ -5,6 +5,7 @@ import { generateTechnicalReportPdf } from '../engine/reportPdfEngine';
 import { validateReportReadinessForEmission } from '../engine/dossierIntelligence';
 import { issueReportVersion, listReportVersions, listPropertyDocuments, listReports, saveReport, storeIssuedReportPdf } from '../lib/dataService';
 import { hasPermission } from '../lib/rbac';
+import { triggerBrowserDownload } from '../lib/fileStorage';
 import {
   REPORT_STATUS_LABELS,
   type CalculationRecord,
@@ -70,6 +71,7 @@ export function ReportWorkspace({
   const [rectifyReason, setRectifyReason] = useState('');
   const [showRectify, setShowRectify] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const canEditDraft = hasPermission(role, 'reports.edit_draft') && !existing?.locked;
@@ -214,38 +216,19 @@ export function ReportWorkspace({
   };
 
   const handleExportPdf = async () => {
-    const tpl = templates.find((t) => t.id === selectedTemplateId) || defaultTemplate;
-    const reportObj: TechnicalReport = existing ?? {
-      id: 'preview',
-      title,
-      templateId: tpl.id,
-      templateVersion: tpl.version,
-      normativeEdition: tpl.normativeEdition,
-      status: 'rascunho',
-      activeVersion: 1,
-      locked: false,
-      sections,
-      responsibleName: responsible?.name,
-      responsibleCouncil: responsible ? `${responsible.councilType} ${responsible.registrationNumber}` : undefined,
-      artRrtNumber: artRrt,
-      conclusions,
-      createdBy: '',
-    };
-    const documents = property ? await listPropertyDocuments(org.id, property.id) : [];
-    const pdf = await generateTechnicalReportPdf({
-      organization: org,
-      job,
-      report: reportObj,
-      client,
-      property,
-      samples,
-      calculations,
-      findings,
-      photos,
-      documents,
-    });
-    const safeName = (job.code || 'laudo').replace(/[^a-zA-Z0-9_-]/g, '_');
-    pdf.save(`${safeName}_v${reportObj.activeVersion}.pdf`);
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    setFeedback(null);
+    try {
+      const tpl = templates.find((t) => t.id === selectedTemplateId) || defaultTemplate;
+      const reportObj: TechnicalReport = existing ?? { id: 'preview', title, templateId: tpl.id, templateVersion: tpl.version, normativeEdition: tpl.normativeEdition, status: 'rascunho', activeVersion: 1, locked: false, sections, responsibleName: responsible?.name, responsibleCouncil: responsible ? `${responsible.councilType} ${responsible.registrationNumber}` : undefined, artRrtNumber: artRrt, conclusions, createdBy: '' };
+      const documents = property ? await listPropertyDocuments(org.id, property.id) : [];
+      const pdf = await generateTechnicalReportPdf({ organization: org, job, report: reportObj, client, property, samples, calculations, findings, photos, documents });
+      const safeName = (job.code || 'laudo').replace(/[^a-zA-Z0-9_-]/g, '_');
+      triggerBrowserDownload(pdf.output('blob'), `LAUDO_${safeName}_v${reportObj.activeVersion}.pdf`);
+      setFeedback(existing?.locked ? `Laudo emitido v${reportObj.activeVersion} baixado.` : 'Prévia do laudo PDF baixada. Esta versão ainda não está emitida oficialmente.');
+    } catch (err) { console.error(err); setFeedback(err instanceof Error ? `Falha ao gerar PDF: ${err.message}` : 'Falha ao gerar PDF do laudo.'); }
+    finally { setExportingPdf(false); }
   };
 
   return (
@@ -304,11 +287,12 @@ export function ReportWorkspace({
           )}
           <button
             type="button"
-            onClick={handleExportPdf}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-[14px] font-medium text-white hover:bg-[var(--accent-primary-hover)] cursor-pointer"
+            disabled={exportingPdf}
+            onClick={() => void handleExportPdf()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-[14px] font-medium text-white hover:bg-[var(--accent-primary-hover)] disabled:opacity-60 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
-            Exportar PDF
+            {exportingPdf ? 'Gerando PDF...' : existing?.locked ? 'Baixar laudo em PDF' : 'Baixar prévia do laudo'}
           </button>
         </div>
       </div>
