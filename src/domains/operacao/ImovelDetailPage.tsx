@@ -150,16 +150,19 @@ export function ImovelDetailPage({
   const loadPropertyDetails = useCallback(async () => {
     if (!property) return;
     try {
-      const [h, r, c] = await Promise.all([
-        listPropertyHistory(orgId, property.id).catch(() => []),
-        listPropertyResearchRuns(orgId, property.id).catch(() => []),
-        listPropertyResearchCandidates(orgId, property.id).catch(() => []),
+      const results = await Promise.allSettled([
+        listPropertyHistory(orgId, property.id),
+        listPropertyResearchRuns(orgId, property.id),
+        listPropertyResearchCandidates(orgId, property.id),
       ]);
-      setHistory(h);
-      setResearchRuns(r);
-      setResearchCandidates(c);
-    } catch {
-      // handled per call
+      const [h, r, c] = results;
+      if (h.status === 'fulfilled') setHistory(h.value);
+      if (r.status === 'fulfilled') setResearchRuns(r.value);
+      if (c.status === 'fulfilled') setResearchCandidates(c.value);
+      const failed = results.filter((item) => item.status === 'rejected');
+      if (failed.length) setError(`Falha ao carregar ${failed.length} conjunto(s) de dados do imóvel. Atualize a página ou tente novamente.`);
+    } catch (err) {
+      setError(toUserFriendlyError(err, 'Falha ao carregar os dados complementares do imóvel.'));
     }
   }, [orgId, property?.id]);
 
