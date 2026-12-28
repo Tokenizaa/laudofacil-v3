@@ -44,7 +44,7 @@ import {
   PROJECT_STATUS_TONES,
   type ProjectClientLink,
 } from './operacaoModel';
-import { linkClientToProject, saveBusinessProject } from './projectService';
+import { createBusinessProjectWithClient } from './projectService';
 
 interface ClienteDetailPageProps {
   orgId: string;
@@ -179,12 +179,11 @@ export function ClienteDetailPage({
     setSaving(true);
     setError(null);
     try {
-      const id = await saveBusinessProject(orgId, {
+      const id = await createBusinessProjectWithClient(orgId, {
         name: projectName,
         description: projectDesc,
         status: 'active',
-      });
-      await linkClientToProject(orgId, id, client.id, 'cliente');
+      }, client.id, 'cliente');
       await onRefresh();
       setShowNewProject(false);
       setProjectName('');
