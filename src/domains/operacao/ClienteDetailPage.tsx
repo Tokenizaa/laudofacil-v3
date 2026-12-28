@@ -226,25 +226,12 @@ export function ClienteDetailPage({
           client.document ? ` · ${client.document}` : ''
         }`}
         actions={
-          <>
-            {canWriteClient && !editing && (
-              <Button variant="secondary" onClick={() => setEditing(true)}>
-                Editar dados
-              </Button>
-            )}
-            {canDeleteClient && (
-              <Button variant="danger" onClick={() => setConfirmDelete(true)}>
-                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                Remover
-              </Button>
-            )}
-            {canCreateProject && (
-              <Button variant="primary" onClick={() => setShowNewProject(true)}>
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Abrir projeto
-              </Button>
-            )}
-          </>
+          canCreateProject ? (
+            <Button variant="primary" onClick={() => setShowNewProject(true)}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Novo projeto
+            </Button>
+          ) : undefined
         }
       />
 
@@ -252,9 +239,26 @@ export function ClienteDetailPage({
 
       <div className="grid lg:grid-cols-12 gap-6">
         <Card className="lg:col-span-5 p-6 space-y-4">
-          <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
-            Dados cadastrais
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
+              Dados cadastrais
+            </h2>
+            {!editing && (
+              <div className="flex items-center gap-2 shrink-0">
+                {canWriteClient && (
+                  <Button size="sm" variant="secondary" onClick={() => setEditing(true)}>
+                    Editar
+                  </Button>
+                )}
+                {canDeleteClient && (
+                  <Button size="sm" variant="danger" onClick={() => setConfirmDelete(true)}>
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    Remover
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
           {editing ? (
             <form onSubmit={handleSave} className="space-y-3">
               <Field label="Tipo" htmlFor="edit-cli-type">
