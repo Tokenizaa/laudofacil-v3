@@ -3,9 +3,9 @@ import { useEffect, useState } from 'react';
 import { getDefaultTemplateForModality } from '../data/nativeTemplates';
 import { generateTechnicalReportPdf } from '../engine/reportPdfEngine';
 import { validateReportReadinessForEmission } from '../engine/dossierIntelligence';
-import { issueReportVersion, listReportVersions, listPropertyDocuments, listReports, saveReport, storeIssuedReportPdf } from '../lib/dataService';
+import { discardUnissuedReportPdf, finalizeIssuedReportPdf, issueReportVersion, listReportVersions, listPropertyDocuments, listReports, saveReport, storeIssuedReportPdf } from '../lib/dataService';
 import { hasPermission } from '../lib/rbac';
-import { triggerBrowserDownload } from '../lib/fileStorage';
+import { computeSha256Hex, triggerBrowserDownload } from '../lib/fileStorage';
 import {
   REPORT_STATUS_LABELS,
   type CalculationRecord,
@@ -133,86 +133,46 @@ export function ReportWorkspace({
   };
 
   const handleIssue = async (nextStatus: 'emitido' | 'retificado', reason: string) => {
-    if (!existing) {
-      setFeedback('Salve o rascunho antes de emitir a versão imutável.');
-      return;
-    }
-    setSaving(true);
-    setFeedback(null);
+    if (!existing) { setFeedback('Salve o rascunho antes de emitir a versão imutável.'); return; }
+    setSaving(true); setFeedback(null);
+    const versionNumber = nextStatus === 'emitido' ? 1 : existing.activeVersion + 1;
+    let stagedDocumentId: string | null = null;
+    let versionIssued = false;
     try {
       const tpl = templates.find((t) => t.id === selectedTemplateId) || defaultTemplate;
-      const reportId = await saveReport(
-        org.id,
-        job.id,
-        {
-          title: title.trim(),
-          templateId: existing.templateId || tpl.id,
-          templateVersion: existing.templateVersion || tpl.version,
-          normativeEdition: existing.normativeEdition || tpl.normativeEdition,
-          status: existing.status,
-          activeVersion: existing.activeVersion,
-          locked: false,
-          sections,
-          responsibleName: responsible?.name || existing.responsibleName || '',
-          responsibleCouncil: responsible
-            ? `${responsible.councilType} ${responsible.registrationNumber}`
-            : existing.responsibleCouncil || '',
-          artRrtNumber: artRrt.trim() || undefined,
-          conclusions,
-        },
-        existing.id,
-      );
+      const reportId = await saveReport(org.id, job.id, {
+        title: title.trim(), templateId: existing.templateId || tpl.id, templateVersion: existing.templateVersion || tpl.version,
+        normativeEdition: existing.normativeEdition || tpl.normativeEdition, status: existing.status, activeVersion: existing.activeVersion,
+        locked: false, sections, responsibleName: responsible?.name || existing.responsibleName || '',
+        responsibleCouncil: responsible ? `${responsible.councilType} ${responsible.registrationNumber}` : existing.responsibleCouncil || '',
+        artRrtNumber: artRrt.trim() || undefined, conclusions,
+      }, existing.id);
       const persistedReport = (await listReports(org.id, job.id)).find((item) => item.id === reportId);
       if (!persistedReport) throw new Error('Não foi possível confirmar o rascunho salvo antes da emissão.');
-      const readiness = {
-        property,
-        samples,
-        hasSavedCalculation: calculations.length > 0,
-        valuationMethod: job.valuationMethod ?? calculations[0]?.method,
-        modality: job.modality,
-        findingsCount: findings.length,
-        photoCount: photos.length,
-      };
+      const readiness = { property, samples, hasSavedCalculation: calculations.length > 0, valuationMethod: job.valuationMethod ?? calculations[0]?.method, modality: job.modality, findingsCount: findings.length, photoCount: photos.length };
       const readinessResult = validateReportReadinessForEmission(readiness);
-      if (!readinessResult.ready) {
-        setFeedback(`Emissão bloqueada: ${readinessResult.blockers.join(' ')}`);
-        return;
-      }
-      const versionNumber = await issueReportVersion(org.id, job.id, persistedReport, nextStatus, reason, readiness);
-      const issuedReport: TechnicalReport = {
-        ...persistedReport,
-        status: nextStatus,
-        activeVersion: versionNumber,
-        locked: true,
-      };
+      if (!readinessResult.ready) { setFeedback(`Emissão bloqueada: ${readinessResult.blockers.join(' ')}`); return; }
+      const issuedReport: TechnicalReport = { ...persistedReport, status: nextStatus, activeVersion: versionNumber, locked: true };
       const documents = property ? await listPropertyDocuments(org.id, property.id) : [];
-      const issuedPdf = await generateTechnicalReportPdf({
-        organization: org,
-        job,
-        report: issuedReport,
-        client,
-        property,
-        samples,
-        calculations,
-        findings,
-        photos,
-        documents,
-      });
-      await storeIssuedReportPdf(org.id, job.id, property?.id, reportId, versionNumber, issuedPdf.output('blob'));
-      setShowRectify(false);
-      setRectifyReason('');
-      setFeedback(
-        nextStatus === 'emitido'
-          ? 'Laudo emitido em versão imutável.'
-          : 'Nova versão retificadora emitida e preservada.',
-      );
+      const issuedPdf = await generateTechnicalReportPdf({ organization: org, job, report: issuedReport, client, property, samples, calculations, findings, photos, documents });
+      const inputPayload = JSON.stringify({ organizationId: org.id, job, report: issuedReport, client, property, samples, calculations, findings, photos, documents });
+      const inputSha256 = await computeSha256Hex(new Blob([inputPayload], { type: 'application/json' }));
+      if (!inputSha256) throw new Error('Não foi possível calcular o hash de proveniência do laudo.');
+      stagedDocumentId = await storeIssuedReportPdf(org.id, job.id, property?.id, reportId, versionNumber, issuedPdf.output('blob'), inputSha256);
+      await issueReportVersion(org.id, job.id, persistedReport, nextStatus, reason, readiness);
+      versionIssued = true;
+      await finalizeIssuedReportPdf(org.id, stagedDocumentId);
+      setShowRectify(false); setRectifyReason('');
+      setFeedback(nextStatus === 'emitido' ? 'Laudo emitido, PDF preservado no Storage e disponível para download.' : 'Nova versão retificadora emitida, com PDF original preservado.');
       await onRefresh();
     } catch (err) {
+      if (stagedDocumentId && !versionIssued) {
+        try { await discardUnissuedReportPdf(org.id, stagedDocumentId, existing.id, versionNumber); }
+        catch (cleanupError) { console.error('Falha ao limpar PDF de emissão não concluída:', cleanupError); }
+      }
       console.error(err);
-      setFeedback('Sem permissão ou erro ao emitir versão do laudo.');
-    } finally {
-      setSaving(false);
-    }
+      setFeedback(err instanceof Error ? `Não foi possível emitir o laudo: ${err.message}` : 'Sem permissão ou erro ao emitir versão do laudo.');
+    } finally { setSaving(false); }
   };
 
   const handleExportPdf = async () => {
