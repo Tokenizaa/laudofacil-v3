@@ -94,11 +94,7 @@ interface ProjetoWorkspacePageProps {
 }
 
 const TABS: Array<{ key: ProjectTab; label: string }> = [
-  { key: 'visao_geral', label: 'Visão geral' },
-  { key: 'imoveis', label: 'Imóveis' },
-  { key: 'trabalhos', label: 'Trabalhos técnicos' },
-  { key: 'documentos', label: 'Documentação' },
-  { key: 'dossie', label: 'Dossiê' },
+  { key: 'visao_geral', label: 'Projeto' },
 ];
 
 export function ProjetoWorkspacePage({
@@ -761,6 +757,56 @@ export function ProjetoWorkspacePage({
               )}
             </Card>
           </div>
+
+          <Card className="p-6 space-y-4">
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] pb-3">
+              <div>
+                <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
+                  Imóvel(is) deste projeto ({scoped.properties.length})
+                </h2>
+                <p className="text-[13px] text-[var(--text-muted)] mt-1">
+                  Abra um imóvel para acessar seus trabalhos técnicos, documentos e laudos.
+                </p>
+              </div>
+              {canWriteProperty && (
+                <Button size="sm" variant="primary" onClick={() => setShowNewProp(true)}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Adicionar imóvel
+                </Button>
+              )}
+            </div>
+            {scoped.properties.length === 0 ? (
+              <p className="text-[14px] text-[var(--text-muted)] py-3">
+                Este projeto ainda não tem imóvel. Adicione o imóvel para iniciar os trabalhos técnicos.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {scoped.properties.map((property) => (
+                  <button
+                    key={property.id}
+                    type="button"
+                    onClick={() => onNavigate(buildDomainPath({
+                      domain: 'operacao',
+                      kind: 'operacao_property_detail',
+                      propertyId: property.id,
+                      tab: 'visao_geral',
+                    }))}
+                    className="w-full py-3.5 text-left flex items-center justify-between gap-3 hover:bg-[var(--bg-surface-hover)] rounded-lg px-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[15px] text-[var(--text-primary)] truncate">
+                        {property.title}
+                      </p>
+                      <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
+                        {property.propertyType} · {property.city}/{property.state}
+                      </p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 text-[var(--accent-primary-fg)] shrink-0" aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </Card>
 
           <ContextualAssistantCard
             orgId={orgId}
