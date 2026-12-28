@@ -1477,6 +1477,7 @@ export default function App() {
               />
             ) : domainRoute.kind === 'operacao_property_detail' ? (
               <ImovelDetailPage
+                org={activeOrgRequired}
                 orgId={activeOrgRequired.id}
                 propertyId={domainRoute.propertyId}
                 activeTab={domainRoute.tab}
@@ -1486,6 +1487,7 @@ export default function App() {
                 evidence={allEvidence}
                 canWriteProperty={hasPermission(role, 'properties.write')}
                 canWriteDocument={hasPermission(role, 'documents.write')}
+                canExportDossier={hasPermission(role, 'exports.create')}
                 canCreateJob={hasPermission(role, 'jobs.create')}
                 onNavigate={navigateToPath}
                 onRefresh={refreshOrgData}
