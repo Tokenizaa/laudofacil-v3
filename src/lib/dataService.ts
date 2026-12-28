@@ -46,7 +46,7 @@ import type {
 } from '../types/domain.ts';
 import { camelToRow, rowToCamel, timestampToMillis } from './dbMappers.ts';
 import { buildRealDemoPropertyProvenance, fetchRandomRealDemoProperty } from './demoPropertyClient.ts';
-import { removeOriginalFile, uploadOriginalFile } from './fileStorage.ts';
+import { computeSha256Hex, removeOriginalFile, uploadOriginalFile } from './fileStorage.ts';
 import { evaluateMemberChange } from './governance.ts';
 import {
   getSupabaseClient,
@@ -1380,69 +1380,59 @@ export async function saveReport(
 }
 
 export async function storeIssuedReportPdf(
-  orgId: string,
-  jobId: string,
-  propertyId: string | undefined,
-  reportId: string,
-  versionNumber: number,
-  blob: Blob,
+  orgId: string, jobId: string, propertyId: string | undefined, reportId: string, versionNumber: number, blob: Blob, inputSha256: string, engineVersion = 'report-pdf-engine-v1',
 ): Promise<string> {
   const user = await requireUser();
   const client = getSupabaseClient();
   const documentId = makeId('report_pdf');
   const fileName = `laudo_${reportId}_v${versionNumber}.pdf`;
   const file = new File([blob], fileName, { type: 'application/pdf' });
-  const stored = await uploadOriginalFile({
-    orgId,
-    propertyId: propertyId || 'jobs',
-    kind: 'reports',
-    itemId: `${reportId}_v${versionNumber}`,
-    file,
-  });
-  if (stored.storageBackend !== 'supabase_storage') {
-    await removeOriginalFile({
-      storageBackend: stored.storageBackend,
-      storageBucket: stored.storageBucket,
-      storagePath: stored.storagePath,
-    });
-    throw new Error('O PDF não foi armazenado no Storage compartilhado. A emissão está registrada, mas o arquivo precisa ser reenviado após restabelecer o Storage.');
+  const stored = await uploadOriginalFile({ orgId, propertyId: propertyId || 'jobs', kind: 'reports', itemId: `${reportId}_v${versionNumber}`, file });
+  if (stored.storageBackend !== 'supabase_storage' || !stored.storageBucket || !stored.sha256 || !inputSha256) {
+    await removeOriginalFile({ storageBackend: stored.storageBackend, storageBucket: stored.storageBucket, storagePath: stored.storagePath });
+    throw new Error('A emissão exige PDF compartilhado no Supabase Storage e hashes de proveniência válidos.');
   }
   try {
-    const { error } = await client.from('documents').insert({
-      id: documentId,
-      organization_id: orgId,
-      property_id: propertyId || null,
-      job_id: jobId,
-      report_id: reportId,
-      name: `Laudo emitido — versão v${versionNumber}`,
-      category: 'laudo_parecer',
-      conference_status: 'emitido',
-      included_date: new Date().toISOString().slice(0, 10),
-      original_file_name: stored.originalFileName,
-      mime_type: stored.mimeType,
-      file_size_bytes: stored.fileSizeBytes,
-      sha256: stored.sha256,
-      storage_backend: stored.storageBackend,
-      storage_bucket: stored.storageBucket,
-      storage_path: stored.storagePath,
-      version_number: versionNumber,
-      created_by: user.id,
-      created_by_name: (user.displayName || user.email).slice(0, 140),
-      is_demo: false,
+    const { error: fileError } = await client.from('report_files').insert({
+      id: makeId('rfl'), organization_id: orgId, report_id: reportId, report_version: versionNumber,
+      file_name: stored.originalFileName, format: 'pdf', storage_bucket: stored.storageBucket,
+      storage_path: stored.storagePath, mime_type: stored.mimeType, file_size_bytes: stored.fileSizeBytes,
+      sha256: stored.sha256, input_sha256: inputSha256, engine_version: engineVersion,
+      generation_metadata: { generated_at: new Date().toISOString(), engine: engineVersion }, created_by: user.id,
     });
-    if (error) throw error;
-    await logAudit(orgId, 'issue_pdf', 'report', reportId, `PDF original da versão v${versionNumber} armazenado no dossiê.`);
+    if (fileError) throw fileError;
+    const { error: docError } = await client.from('documents').insert({
+      id: documentId, organization_id: orgId, property_id: propertyId || null, job_id: jobId, report_id: reportId,
+      name: `Laudo preparado — versão v${versionNumber}`, category: 'laudo_parecer', conference_status: 'pendente',
+      included_date: new Date().toISOString().slice(0, 10), original_file_name: stored.originalFileName,
+      mime_type: stored.mimeType, file_size_bytes: stored.fileSizeBytes, sha256: stored.sha256,
+      storage_backend: stored.storageBackend, storage_bucket: stored.storageBucket, storage_path: stored.storagePath,
+      version_number: versionNumber, created_by: user.id, created_by_name: user.displayName.slice(0, 140), is_demo: false,
+    });
+    if (docError) throw docError;
     return documentId;
   } catch (error) {
-    await removeOriginalFile({
-      storageBackend: stored.storageBackend,
-      storageBucket: stored.storageBucket,
-      storagePath: stored.storagePath,
-    });
+    await client.from('report_files').delete().eq('organization_id', orgId).eq('report_id', reportId).eq('report_version', versionNumber);
+    await removeOriginalFile({ storageBackend: stored.storageBackend, storageBucket: stored.storageBucket, storagePath: stored.storagePath });
     throw error;
   }
 }
 
+export async function finalizeIssuedReportPdf(orgId: string, documentId: string): Promise<void> {
+  const client = getSupabaseClient();
+  const { error } = await client.from('documents').update({ conference_status: 'emitido', name: 'Laudo emitido' }).eq('organization_id', orgId).eq('id', documentId);
+  if (error) throw error;
+}
+
+export async function discardUnissuedReportPdf(orgId: string, documentId: string, reportId: string, versionNumber: number): Promise<void> {
+  const client = getSupabaseClient();
+  const { data, error } = await client.rpc('discard_unissued_report_pdf_atomic', {
+    p_org_id: orgId, p_document_id: documentId, p_report_id: reportId, p_version_number: versionNumber,
+  });
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (row?.storage_path) await removeOriginalFile({ storageBackend: 'supabase_storage', storageBucket: row.storage_bucket || 'reports', storagePath: row.storage_path });
+}
 export async function issueReportVersion(
   orgId: string,
   jobId: string,
