@@ -1453,6 +1453,8 @@ export default function App() {
                   onNavigate={navigateToPath}
                   onOpenNewJobWizard={() => handleCreateJob(null)}
                   onRefresh={refreshOrgData}
+                  auditLogs={auditLogs}
+                  canViewActivity={hasPermission(role, 'audit.view')}
                 />
               </div>
             ) : domainRoute.kind === 'operacao_clients' ? (
