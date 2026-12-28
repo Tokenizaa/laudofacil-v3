@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowRight,
   Building2,
   ClipboardCheck,
@@ -25,6 +26,7 @@ import { toUserFriendlyError } from '../../lib/userMessages';
 import {
   MODALITY_LABELS,
   STATUS_LABELS,
+  type AuditLog,
   type BusinessProject,
   type Client,
   type Property,
@@ -61,6 +63,8 @@ interface OperacaoOverviewPageProps {
   onNavigate: (path: string) => void;
   onOpenNewJobWizard: () => void;
   onRefresh: () => Promise<void>;
+  auditLogs: AuditLog[];
+  canViewActivity: boolean;
 }
 
 export function OperacaoOverviewPage({
@@ -82,6 +86,8 @@ export function OperacaoOverviewPage({
   onNavigate,
   onOpenNewJobWizard,
   onRefresh,
+  auditLogs,
+  canViewActivity,
 }: OperacaoOverviewPageProps) {
   const [showNewProject, setShowNewProject] = useState(false);
   const [projectName, setProjectName] = useState('');
@@ -101,6 +107,79 @@ export function OperacaoOverviewPage({
   ).length;
   const unlinkedProperties = properties.filter((p) => !p.projectId);
   const unlinkedJobs = jobs.filter((j) => !j.projectId);
+  const completedReports = jobs.filter((j) => j.status === 'emitido' || j.status === 'retificado');
+  const waitingJobs = jobs.filter((j) => j.status === 'planejamento' || j.status === 'revisao');
+  const projectsNeedingProperty = activeProjects.filter(
+    (project) => !properties.some((property) => property.projectId === project.id),
+  );
+  const incompleteProperties = properties.filter(
+    (property) => !property.address || !property.city || !property.state || !property.propertyType,
+  );
+  const pendingDocumentRecords = documents.filter(
+    (document) => document.conferenceStatus === 'pendente' || document.conferenceStatus === 'inconsistente',
+  );
+
+  const attentionItems = [
+    ...projectsNeedingProperty.map((project) => ({
+      id: `project-${project.id}`,
+      title: 'Projeto sem imóvel cadastrado',
+      detail: project.name,
+      href: buildDomainPath({ domain: 'operacao', kind: 'operacao_project_detail', projectId: project.id, tab: 'imoveis' }),
+    })),
+    ...incompleteProperties.map((property) => ({
+      id: `property-${property.id}`,
+      title: 'Cadastro do imóvel incompleto',
+      detail: property.title,
+      href: buildDomainPath({ domain: 'operacao', kind: 'operacao_property_detail', propertyId: property.id, tab: 'identificacao' }),
+    })),
+    ...waitingJobs.map((job) => ({
+      id: `job-${job.id}`,
+      title: job.status === 'revisao' ? 'Trabalho aguardando revisão' : 'Trabalho aguardando preparação',
+      detail: job.title,
+      href: buildDomainPath({ domain: 'operacao', kind: 'operacao_job_detail', jobId: job.id, tab: job.status === 'revisao' ? 'laudo' : 'resumo' }),
+    })),
+    ...pendingDocumentRecords.map((document) => {
+      const property = properties.find((item) => item.id === document.propertyId);
+      const project = projects.find((item) => item.id === document.projectId);
+      const href = property
+        ? buildDomainPath({ domain: 'operacao', kind: 'operacao_property_detail', propertyId: property.id, tab: 'documentacao' })
+        : project
+          ? buildDomainPath({ domain: 'operacao', kind: 'operacao_project_detail', projectId: project.id, tab: 'documentos' })
+          : undefined;
+      return {
+        id: `document-${document.id}`,
+        title: document.conferenceStatus === 'inconsistente' ? 'Documento com inconsistência' : 'Documento aguardando conferência',
+        detail: document.name,
+        href,
+      };
+    }),
+  ].slice(0, 8);
+
+  const activityContext = (log: AuditLog): string => {
+    const type = log.entityType.toLowerCase();
+    if (type.includes('project')) {
+      const project = projects.find((item) => item.id === log.entityId);
+      if (project) {
+        const linked = getClientsForProject(project.id, clients, projectLinks).map((item) => item.name).join(', ');
+        return `${project.name}${linked ? ` · ${linked}` : ''} · ${PROJECT_STATUS_LABELS[project.status]}`;
+      }
+    }
+    if (type.includes('client')) {
+      return clients.find((item) => item.id === log.entityId)?.name || 'Cliente';
+    }
+    if (type.includes('property')) {
+      const property = properties.find((item) => item.id === log.entityId);
+      if (property) {
+        const project = projects.find((item) => item.id === property.projectId);
+        return project ? `${property.title} · ${project.name}` : property.title;
+      }
+    }
+    if (type.includes('job')) {
+      const job = jobs.find((item) => item.id === log.entityId);
+      if (job) return `${job.title} · ${STATUS_LABELS[job.status]}`;
+    }
+    return log.entityType;
+  };
 
   const upcomingDeadlines = [...openJobs]
     .filter((j) => Boolean(j.dueDate))
@@ -143,18 +222,14 @@ export function OperacaoOverviewPage({
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Visão geral da operação"
-        description={`Acompanhe clientes, projetos contratados, imóveis, trabalhos técnicos e entregas de ${orgName}.`}
+        title="Visão geral"
+        description={`Acompanhe a operação de ${orgName} e veja o que precisa de atenção.`}
         actions={
           <>
             {canCreateClient && (
               <Button
                 variant="secondary"
-                onClick={() =>
-                  onNavigate(
-                    buildDomainPath({ domain: 'operacao', kind: 'operacao_client_new' }),
-                  )
-                }
+                onClick={() => onNavigate(buildDomainPath({ domain: 'operacao', kind: 'operacao_client_new' }))}
               >
                 <Users className="h-4 w-4" aria-hidden="true" />
                 Novo cliente
@@ -167,66 +242,41 @@ export function OperacaoOverviewPage({
               </Button>
             )}
             {canCreateJob && (
-              <Button variant="primary" onClick={onOpenNewJobWizard}>
+              <Button
+                variant="primary"
+                onClick={() => openJobs[0]
+                  ? onNavigate(buildDomainPath({ domain: 'operacao', kind: 'operacao_job_detail', jobId: openJobs[0].id, tab: 'resumo' }))
+                  : onOpenNewJobWizard()}
+              >
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                Novo trabalho técnico
+                {openJobs.length > 0 ? 'Continuar trabalho' : 'Novo trabalho'}
               </Button>
             )}
           </>
         }
       />
 
-      <section aria-label="Indicadores operacionais">
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <Card className="p-5 flex flex-col gap-2">
-            <div className="flex items-center justify-between text-[var(--text-muted)]">
-              <span className="text-[14px] font-medium">Clientes</span>
-              <Users className="h-4 w-4" aria-hidden="true" />
-            </div>
-            <p className="bt-kpi-value">{clients.length}</p>
-            <a
-              href={buildDomainPath({ domain: 'operacao', kind: 'operacao_clients' })}
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate(buildDomainPath({ domain: 'operacao', kind: 'operacao_clients' }));
-              }}
-              className="text-[13px] font-medium text-[var(--accent-primary-fg)] hover:underline inline-flex items-center gap-1"
-            >
-              Gerenciar clientes <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </a>
-          </Card>
-
-          <Card className="p-5 flex flex-col gap-2">
-            <div className="flex items-center justify-between text-[var(--text-muted)]">
-              <span className="text-[14px] font-medium">Projetos ativos</span>
-              <FolderKanban className="h-4 w-4" aria-hidden="true" />
-            </div>
+      <section aria-label="Situação geral">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+          <Card className="p-4 space-y-1">
+            <p className="text-[13px] font-medium text-[var(--text-muted)]">Projetos em andamento</p>
             <p className="bt-kpi-value">{activeProjects.length}</p>
-            <p className="text-[13px] text-[var(--text-muted)]">{projects.length} no total</p>
           </Card>
-
-          <Card className="p-5 flex flex-col gap-2">
-            <div className="flex items-center justify-between text-[var(--text-muted)]">
-              <span className="text-[14px] font-medium">Imóveis vinculados</span>
-              <Building2 className="h-4 w-4" aria-hidden="true" />
-            </div>
-            <p className="bt-kpi-value">{properties.length}</p>
-            <p className="text-[13px] text-[var(--text-muted)]">
-              {evidence.length} evidência(s) preservada(s)
-            </p>
-          </Card>
-
-          <Card className="p-5 flex flex-col gap-2">
-            <div className="flex items-center justify-between text-[var(--text-muted)]">
-              <span className="text-[14px] font-medium">Trabalhos em aberto</span>
-              <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-            </div>
+          <Card className="p-4 space-y-1">
+            <p className="text-[13px] font-medium text-[var(--text-muted)]">Trabalhos em andamento</p>
             <p className="bt-kpi-value">{openJobs.length}</p>
-            <p className="text-[13px] text-[var(--text-muted)]">
-              {pendingDocs > 0
-                ? `${pendingDocs} doc. pendente(s)`
-                : `${documents.length} documento(s) no acervo`}
-            </p>
+          </Card>
+          <Card className="p-4 space-y-1">
+            <p className="text-[13px] font-medium text-[var(--text-muted)]">Aguardando ação</p>
+            <p className="bt-kpi-value">{waitingJobs.length + pendingDocs}</p>
+          </Card>
+          <Card className="p-4 space-y-1">
+            <p className="text-[13px] font-medium text-[var(--text-muted)]">Laudos concluídos</p>
+            <p className="bt-kpi-value">{completedReports.length}</p>
+          </Card>
+          <Card className="p-4 space-y-1">
+            <p className="text-[13px] font-medium text-[var(--text-muted)]">Pendências identificadas</p>
+            <p className="bt-kpi-value">{attentionItems.length}</p>
           </Card>
         </div>
       </section>
@@ -260,6 +310,62 @@ export function OperacaoOverviewPage({
           }
         />
       )}
+
+      <section className="grid xl:grid-cols-2 gap-5" aria-label="Acompanhamento da operação">
+        <Card className="p-5 space-y-3">
+          <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+            <AlertTriangle className="h-4 w-4 text-[var(--status-warning-fg)]" aria-hidden="true" />
+            <div>
+              <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">Ações que exigem atenção</h2>
+              <p className="text-[13px] text-[var(--text-muted)]">Pendências calculadas a partir dos registros existentes.</p>
+            </div>
+          </div>
+          {attentionItems.length === 0 ? (
+            <p className="py-4 text-[14px] text-[var(--text-muted)]">Nenhuma pendência identificada nos registros carregados.</p>
+          ) : (
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {attentionItems.map((item) => (
+                item.href ? (
+                  <button key={item.id} type="button" onClick={() => onNavigate(item.href!)}
+                    className="w-full flex items-center justify-between gap-3 py-3 text-left hover:bg-[var(--bg-surface-hover)] rounded-md px-2 -mx-2 cursor-pointer">
+                    <span className="min-w-0">
+                      <span className="block text-[14px] font-medium text-[var(--text-primary)]">{item.title}</span>
+                      <span className="block text-[13px] text-[var(--text-muted)] truncate">{item.detail}</span>
+                    </span>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <div key={item.id} className="py-3 px-2">
+                    <p className="text-[14px] font-medium text-[var(--text-primary)]">{item.title}</p>
+                    <p className="text-[13px] text-[var(--text-muted)]">{item.detail}</p>
+                  </div>
+                )
+              ))}
+            </div>
+          )}
+        </Card>
+
+        {canViewActivity && (
+          <Card className="p-5 space-y-3">
+            <div className="border-b border-[var(--border-subtle)] pb-3">
+              <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">Atividade recente</h2>
+              <p className="text-[13px] text-[var(--text-muted)]">Últimos registros de auditoria da organização.</p>
+            </div>
+            {auditLogs.length === 0 ? (
+              <p className="py-4 text-[14px] text-[var(--text-muted)]">Nenhuma atividade registrada recentemente.</p>
+            ) : (
+              <div className="divide-y divide-[var(--border-subtle)]">
+                {auditLogs.slice(0, 6).map((log) => (
+                  <div key={log.id} className="py-3">
+                    <p className="text-[14px] font-medium text-[var(--text-primary)]">{log.summary}</p>
+                    <p className="text-[13px] text-[var(--text-muted)] mt-0.5">{activityContext(log)}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        )}
+      </section>
 
       <div className="grid lg:grid-cols-12 gap-6">
         <Card className="lg:col-span-7 p-6 space-y-4">
