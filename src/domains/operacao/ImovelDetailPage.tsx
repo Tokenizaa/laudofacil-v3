@@ -59,7 +59,6 @@ import {
   type TechnicalJob,
 } from '../../types/domain';
 import { computePropertyDossierProgress, JOB_STATUS_TONES } from './operacaoModel';
-import { ContextualAssistantCard } from '../inteligencia/ContextualAssistantCard';
 
 interface ImovelDetailPageProps {
   org: Organization;
@@ -500,10 +499,26 @@ export function ImovelDetailPage({
         </AlertBanner>
       )}
 
+      <div className="lg:hidden">
+        <label htmlFor="property-section" className="mb-1.5 block text-sm font-medium text-[var(--text-secondary)]">
+          Seção do imóvel
+        </label>
+        <Select
+          id="property-section"
+          value={activeTab}
+          onChange={(e) => goTab(e.target.value as PropertyTab)}
+          className="w-full"
+        >
+          {TABS.map((tab) => (
+            <option key={tab.key} value={tab.key}>{tab.label}</option>
+          ))}
+        </Select>
+      </div>
+
       <div
         role="tablist"
         aria-label="Seções do imóvel"
-        className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] pb-px"
+        className="hidden lg:flex items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] pb-px"
       >
         {TABS.map((t) => {
           const active = activeTab === t.key;
@@ -606,13 +621,7 @@ export function ImovelDetailPage({
             </Card>
           </div>
 
-          <ContextualAssistantCard
-            orgId={orgId}
-            contextLabel={property.title}
-            suggestedQuery={`${property.propertyType} ${property.category} ${property.city} NBR 14653 avaliação`}
-            onOpenIntelligence={() => onNavigate('/inteligencia/conversas')}
-            onOpenLibrary={() => onNavigate('/conhecimento/biblioteca')}
-          />
+
         </div>
       )}
 
