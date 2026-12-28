@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FilePlus2,
+  FileArchive,
+  FileDown,
   Plus,
   Save,
 } from 'lucide-react';
@@ -23,14 +25,21 @@ import {
 } from '../../components/ui/DesignSystem';
 import {
   createPropertyDocument,
+  listCalculations,
+  listFindings,
+  listInspections,
+  listPhotos,
   listPropertyHistory,
+  listReportVersions,
+  listReports,
   listPropertyResearchCandidates,
   listPropertyResearchRuns,
   saveJob,
   saveProperty,
 } from '../../lib/dataService';
 import { buildDomainPath, type PropertyTab } from '../../lib/domainRoutes';
-import { uploadOriginalFile } from '../../lib/fileStorage';
+import { triggerBrowserDownload, uploadOriginalFile } from '../../lib/fileStorage';
+import { buildDossierZip, generateConsolidatedDossierPdf } from '../../engine/dossierExportEngine';
 import { toUserFriendlyError } from '../../lib/userMessages';
 import {
   BRAZILIAN_STATES,
@@ -40,6 +49,7 @@ import {
   MODALITY_LABELS,
   STATUS_LABELS,
   type MarketListingCandidate,
+  type Organization,
   type Property,
   type PropertyDocument,
   type PropertyDocumentCategory,
@@ -52,6 +62,7 @@ import { computePropertyDossierProgress, JOB_STATUS_TONES } from './operacaoMode
 import { ContextualAssistantCard } from '../inteligencia/ContextualAssistantCard';
 
 interface ImovelDetailPageProps {
+  org: Organization;
   orgId: string;
   propertyId: string;
   activeTab: PropertyTab;
@@ -61,6 +72,7 @@ interface ImovelDetailPageProps {
   evidence: PropertyEvidence[];
   canWriteProperty: boolean;
   canWriteDocument: boolean;
+  canExportDossier: boolean;
   canCreateJob: boolean;
   onNavigate: (path: string) => void;
   onRefresh: () => Promise<void>;
@@ -77,6 +89,7 @@ const TABS: Array<{ key: PropertyTab; label: string }> = [
 ];
 
 export function ImovelDetailPage({
+  org,
   orgId,
   propertyId,
   activeTab,
@@ -86,6 +99,7 @@ export function ImovelDetailPage({
   evidence,
   canWriteProperty,
   canWriteDocument,
+  canExportDossier,
   canCreateJob,
   onNavigate,
   onRefresh,
@@ -94,6 +108,7 @@ export function ImovelDetailPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<'pdf' | 'zip' | null>(null);
 
   const [history, setHistory] = useState<PropertyHistoryEvent[]>([]);
   const [researchRuns, setResearchRuns] = useState<PropertyResearchRun[]>([]);
@@ -364,6 +379,66 @@ export function ImovelDetailPage({
       setError(toUserFriendlyError(err, 'Erro ao adicionar documento.'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleDownloadDossierPdf = async () => {
+    if (!canExportDossier) return;
+    setExporting('pdf');
+    setError(null);
+    setFeedback(null);
+    try {
+      const pdf = await generateConsolidatedDossierPdf({
+        organization: org,
+        property,
+        documents: propDocs,
+        evidence: propEvidence,
+        jobs: propJobs,
+      });
+      const fileName = `DOSSIÊ_${property.code || property.id}_${new Date().toISOString().slice(0, 10)}.pdf`
+        .normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+      triggerBrowserDownload(pdf.output('blob'), fileName);
+      setFeedback('Dossiê PDF gerado e baixado.');
+    } catch (err) {
+      setError(toUserFriendlyError(err, 'Não foi possível gerar o PDF do dossiê.'));
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const handleDownloadDossierZip = async () => {
+    if (!canExportDossier) return;
+    setExporting('zip');
+    setError(null);
+    setFeedback(null);
+    try {
+      const technicalArtifacts = await Promise.all(propJobs.map(async (job) => {
+        const [inspections, findings, photos, calculations, reports] = await Promise.all([
+          listInspections(orgId, job.id),
+          listFindings(orgId, job.id),
+          listPhotos(orgId, job.id),
+          listCalculations(orgId, job.id),
+          listReports(orgId, job.id),
+        ]);
+        const reportVersions = reports[0]
+          ? await listReportVersions(orgId, job.id, reports[0].id)
+          : [];
+        return { job, inspections, findings, photos, calculations, reports, reportVersions };
+      }));
+      const result = await buildDossierZip({
+        property,
+        documents: propDocs,
+        evidence: propEvidence,
+        technicalArtifacts,
+        includeIdentificationSummary: true,
+      });
+      triggerBrowserDownload(result.blob, result.fileName);
+      const skipped = result.skippedItems.length;
+      setFeedback(`Dossiê ZIP baixado: ${result.packedCount} item(ns) incluído(s)${skipped ? `; ${skipped} item(ns) sem arquivo recuperável, detalhados no índice` : ''}.`);
+    } catch (err) {
+      setError(toUserFriendlyError(err, 'Não foi possível gerar o pacote ZIP do dossiê.'));
+    } finally {
+      setExporting(null);
     }
   };
 
@@ -872,9 +947,32 @@ export function ImovelDetailPage({
 
       {activeTab === 'dossie' && (
         <Card className="p-6 space-y-4">
-          <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
-            Checklist do dossiê do imóvel
-          </h2>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
+                Dossiê técnico do imóvel
+              </h2>
+              <p className="text-[13px] text-[var(--text-muted)]">
+                Exporte a ficha consolidada em PDF ou os arquivos e registros originais em ZIP.
+              </p>
+            </div>
+            {canExportDossier && (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" disabled={exporting !== null} onClick={() => void handleDownloadDossierPdf()}>
+                  <FileDown className="h-4 w-4" aria-hidden="true" />
+                  {exporting === 'pdf' ? 'Gerando PDF...' : 'Baixar dossiê PDF'}
+                </Button>
+                <Button variant="primary" disabled={exporting !== null} onClick={() => void handleDownloadDossierZip()}>
+                  <FileArchive className="h-4 w-4" aria-hidden="true" />
+                  {exporting === 'zip' ? 'Montando ZIP...' : 'Baixar dossiê completo (ZIP)'}
+                </Button>
+              </div>
+            )}
+          </div>
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
+              Checklist de completude
+            </h3>
           <ProgressBar value={progress.percent} label="Completude atual" />
           <div className="grid sm:grid-cols-2 gap-3 pt-2">
             {progress.items.map((item) => (
@@ -894,6 +992,7 @@ export function ImovelDetailPage({
                 </div>
               </div>
             ))}
+          </div>
           </div>
         </Card>
       )}
