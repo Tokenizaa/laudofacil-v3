@@ -68,6 +68,7 @@ function isIncorporable(c: MarketListingCandidate): boolean {
   const nature = c.dataNature ?? 'anuncio';
   const natureAllowed = nature === 'anuncio' || nature === 'transacao';
   return (
+    !c.isDemo &&
     natureAllowed &&
     (c.reviewStatus === 'pendente' || c.reviewStatus === 'incompleto') &&
     typeof c.totalPrice === 'number' &&
@@ -154,7 +155,11 @@ export function PropertyMarketResearchSection({
     return candidates.filter((c) => (c.dataNature ?? 'anuncio') === natureFilter);
   }, [candidates, natureFilter]);
 
-  const counts = useMemo(() => summarizeCandidatesCounts(candidates), [candidates]);
+  const demoCandidateCount = useMemo(() => candidates.filter((candidate) => candidate.isDemo).length, [candidates]);
+  const counts = useMemo(
+    () => summarizeCandidatesCounts(candidates.filter((candidate) => !candidate.isDemo)),
+    [candidates],
+  );
   const researchDataWarnings = useMemo(() => {
     const warnings: string[] = [];
     const hasCoordinates =
@@ -506,8 +511,14 @@ export function PropertyMarketResearchSection({
             ))}
           </div>
 
+          {demoCandidateCount > 0 && (
+            <div className="rounded-md border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-3 py-2 text-[13px] text-[var(--status-warning-fg)]">
+              {demoCandidateCount} registro(s) demonstrativo(s) exibido(s) apenas para inspeção. Eles não são evidência profissional e não podem ser incorporados ao cálculo.
+            </div>
+          )}
           <p className="text-[13px] text-[var(--text-muted)] tabular-nums">
             {counts.valid} válido(s) · {counts.incorporated} incorporado(s) · {counts.incomplete} informativo(s)/incompleto(s)
+            {demoCandidateCount > 0 ? ` · ${demoCandidateCount} demonstrativo(s)` : ''}
           </p>
         </div>
 
@@ -608,6 +619,7 @@ export function PropertyMarketResearchSection({
                       <td className="px-2.5 py-2.5 max-w-[260px]">
                         <p className="font-medium text-[var(--text-primary)]">{c.title || c.sourceName}</p>
                         <p className="text-[13px] text-[var(--text-muted)]">{c.sourceName}</p>
+                        {c.isDemo && <span className="inline-flex mt-1 rounded bg-[var(--status-warning-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--status-warning-fg)]">DEMO · fora do cálculo</span>}
                         {safeUrl && (
                           <a
                             href={safeUrl}
@@ -640,7 +652,7 @@ export function PropertyMarketResearchSection({
                         {c.unitPrice ? formatBRL(c.unitPrice) : '—'}
                       </td>
                       <td className="px-2.5 py-2.5">
-                        <p className="font-medium text-[var(--text-secondary)]">{c.reviewStatus}</p>
+                        <p className="font-medium text-[var(--text-secondary)]">{c.isDemo ? 'DEMO · não incorporável' : c.reviewStatus}</p>
                         {c.exclusionReason && (
                           <p className="text-[13px] text-[var(--text-muted)] truncate max-w-[140px]" title={c.exclusionReason}>
                             {c.exclusionReason}
