@@ -40,7 +40,7 @@ import {
   PROJECT_STATUS_TONES,
   type ProjectClientLink,
 } from './operacaoModel';
-import { linkClientToProject, saveBusinessProject } from './projectService';
+import { createBusinessProjectWithClient, saveBusinessProject } from './projectService';
 
 interface OperacaoOverviewPageProps {
   orgId: string;
@@ -116,14 +116,10 @@ export function OperacaoOverviewPage({
     setSaving(true);
     setError(null);
     try {
-      const id = await saveBusinessProject(orgId, {
-        name: projectName,
-        description: projectDesc,
-        status: 'active',
-      });
-      if (selectedClientId) {
-        await linkClientToProject(orgId, id, selectedClientId);
-      }
+      const projectInput = { name: projectName, description: projectDesc, status: 'active' as const };
+      const id = selectedClientId
+        ? await createBusinessProjectWithClient(orgId, projectInput, selectedClientId)
+        : await saveBusinessProject(orgId, projectInput);
       await onRefresh();
       setShowNewProject(false);
       setProjectName('');
