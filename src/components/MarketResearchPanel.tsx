@@ -22,6 +22,7 @@ import {
   saveMarketSearch,
   saveSample,
   updateMarketCandidateReview,
+  updatePropertyResearchCandidateReview,
 } from '../lib/dataService';
 import { getAccessToken } from '../lib/supabase';
 import {
@@ -75,6 +76,7 @@ export function MarketResearchPanel({
   const [providers, setProviders] = useState<MarketProviderStatus[]>([]);
   const [searches, setSearches] = useState<MarketSearchQueryRecord[]>([]);
   const [candidates, setCandidates] = useState<MarketListingCandidate[]>([]);
+  const [propertyCandidateIds, setPropertyCandidateIds] = useState<Set<string>>(new Set());
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [loadingSaved, setLoadingSaved] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -90,14 +92,15 @@ export function MarketResearchPanel({
     setMissingAttributes(built.missingAttributes);
   }, [property]);
 
+  const linkedPropertyId = property?.id || job.propertyId;
+
   const loadPersisted = useCallback(async () => {
     setLoadingSaved(true);
     try {
-      const propertyId = property?.id || job.propertyId;
       const [sList, jobCandidates, propertyCandidates] = await Promise.all([
         listMarketSearches(orgId, job.id),
         listMarketCandidates(orgId, job.id),
-        propertyId ? listPropertyResearchCandidates(orgId, propertyId) : Promise.resolve([]),
+        linkedPropertyId ? listPropertyResearchCandidates(orgId, linkedPropertyId) : Promise.resolve([]),
       ]);
       // A pesquisa automática do imóvel e a pesquisa manual do trabalho usam
       // tabelas próprias. O workspace do trabalho precisa consolidar ambas
@@ -106,6 +109,7 @@ export function MarketResearchPanel({
       for (const candidate of propertyCandidates) mergedCandidates.set(candidate.id, candidate);
       for (const candidate of jobCandidates) mergedCandidates.set(candidate.id, candidate);
       setSearches(sList);
+      setPropertyCandidateIds(new Set(propertyCandidates.map((candidate) => candidate.id)));
       setCandidates([...mergedCandidates.values()].sort(
         (a, b) => (b.comparabilityScore ?? 0) - (a.comparabilityScore ?? 0),
       ));
@@ -114,7 +118,7 @@ export function MarketResearchPanel({
     } finally {
       setLoadingSaved(false);
     }
-  }, [orgId, job.id, property?.id]);
+  }, [orgId, job.id, linkedPropertyId]);
 
   const loadProviders = useCallback(async () => {
     try {
@@ -298,10 +302,12 @@ export function MarketResearchPanel({
         const code = `AM-${String(nextNum).padStart(2, '0')}`;
         const input = candidateToMarketSampleInput(cand, code);
         const sampleId = await saveSample(orgId, job.id, input);
-        await updateMarketCandidateReview(orgId, job.id, cand.id, {
-          reviewStatus: 'incorporado',
-          incorporatedSampleId: sampleId,
-        });
+        const reviewPatch = { reviewStatus: 'incorporado' as const, incorporatedSampleId: sampleId };
+        if (propertyCandidateIds.has(cand.id) && linkedPropertyId) {
+          await updatePropertyResearchCandidateReview(orgId, linkedPropertyId, cand.id, reviewPatch);
+        } else {
+          await updateMarketCandidateReview(orgId, job.id, cand.id, reviewPatch);
+        }
         incorporated++;
       }
       setSelectedIds(new Set());
@@ -324,10 +330,12 @@ export function MarketResearchPanel({
   const handleDiscardCandidate = async (candidateId: string) => {
     const reason = discardReason.trim() || 'Descartado manualmente pelo avaliador.';
     try {
-      await updateMarketCandidateReview(orgId, job.id, candidateId, {
-        reviewStatus: 'descartado',
-        exclusionReason: reason,
-      });
+      const reviewPatch = { reviewStatus: 'descartado' as const, exclusionReason: reason };
+      if (propertyCandidateIds.has(candidateId) && linkedPropertyId) {
+        await updatePropertyResearchCandidateReview(orgId, linkedPropertyId, candidateId, reviewPatch);
+      } else {
+        await updateMarketCandidateReview(orgId, job.id, candidateId, reviewPatch);
+      }
       setDiscardTargetId(null);
       setDiscardReason('');
       await loadPersisted();
@@ -744,7 +752,7 @@ export function MarketResearchPanel({
                         )}
                       </td>
                       <td className="px-2.5 py-2 text-right">
-                        {canWrite && c.reviewStatus !== 'incorporado' && c.reviewStatus !== 'descartado' && (
+                        {canWrite && !c.isDemo && c.reviewStatus !== 'incorporado' && c.reviewStatus !== 'descartado' && (
                           <button
                             type="button"
                             onClick={() => {
