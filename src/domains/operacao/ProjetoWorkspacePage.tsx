@@ -89,6 +89,10 @@ interface ProjetoWorkspacePageProps {
 
 const TABS: Array<{ key: ProjectTab; label: string }> = [
   { key: 'visao_geral', label: 'Projeto' },
+  { key: 'imoveis', label: 'Imóveis' },
+  { key: 'trabalhos', label: 'Trabalhos técnicos' },
+  { key: 'documentos', label: 'Documentos' },
+  { key: 'dossie', label: 'Dossiê' },
 ];
 
 export function ProjetoWorkspacePage({
