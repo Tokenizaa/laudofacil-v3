@@ -17,6 +17,7 @@ import { formatBRL, formatNumber } from '../engine/valuationEngine';
 import {
   listMarketCandidates,
   listMarketSearches,
+  listPropertyResearchCandidates,
   saveMarketCandidatesBatch,
   saveMarketSearch,
   saveSample,
@@ -92,12 +93,22 @@ export function MarketResearchPanel({
   const loadPersisted = useCallback(async () => {
     setLoadingSaved(true);
     try {
-      const [sList, cList] = await Promise.all([
+      const propertyId = property?.id || job.propertyId;
+      const [sList, jobCandidates, propertyCandidates] = await Promise.all([
         listMarketSearches(orgId, job.id),
         listMarketCandidates(orgId, job.id),
+        propertyId ? listPropertyResearchCandidates(orgId, propertyId) : Promise.resolve([]),
       ]);
+      // A pesquisa automática do imóvel e a pesquisa manual do trabalho usam
+      // tabelas próprias. O workspace do trabalho precisa consolidar ambas
+      // sem perder o escopo da organização nem duplicar candidatos.
+      const mergedCandidates = new Map<string, MarketListingCandidate>();
+      for (const candidate of propertyCandidates) mergedCandidates.set(candidate.id, candidate);
+      for (const candidate of jobCandidates) mergedCandidates.set(candidate.id, candidate);
       setSearches(sList);
-      setCandidates(cList);
+      setCandidates([...mergedCandidates.values()].sort(
+        (a, b) => (b.comparabilityScore ?? 0) - (a.comparabilityScore ?? 0),
+      ));
     } catch {
       // ignore if user has no candidates yet
     } finally {
