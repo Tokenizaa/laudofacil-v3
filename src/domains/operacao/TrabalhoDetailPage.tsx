@@ -60,10 +60,10 @@ interface TrabalhoDetailPageProps {
 }
 
 const TABS: Array<{ key: JobTab; label: string }> = [
-  { key: 'resumo', label: 'Resumo' },
+  { key: 'resumo', label: 'Preparação' },
   { key: 'vistoria', label: 'Vistoria' },
-  { key: 'avaliacao', label: 'Avaliação e mercado' },
-  { key: 'laudo', label: 'Laudo' },
+  { key: 'avaliacao', label: 'Pesquisa e avaliação' },
+  { key: 'laudo', label: 'Laudo e entrega' },
 ];
 
 export function TrabalhoDetailPage({
@@ -175,9 +175,7 @@ export function TrabalhoDetailPage({
     <div className="space-y-6">
       <PageHeader
         title={job.title}
-        description={`Modalidade do serviço: ${MODALITY_LABELS[job.modality]}${
-          job.code ? ` · Código ${job.code}` : ''
-        }`}
+        description={`${MODALITY_LABELS[job.modality]}${job.code ? ` · Código ${job.code}` : ''}`}
         meta={
           <div className="flex flex-wrap items-center gap-3">
             <StatusBadge tone={JOB_STATUS_TONES[job.status]}>
@@ -266,7 +264,7 @@ export function TrabalhoDetailPage({
           <div className="grid lg:grid-cols-12 gap-6">
             <Card className="lg:col-span-7 p-6 space-y-4">
               <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">
-                Contexto técnico
+                Preparação do trabalho
               </h2>
               <dl className="grid sm:grid-cols-2 gap-4 text-[14px]">
                 <div>
