@@ -26,7 +26,8 @@ export type DomainRoute =
   | { domain: 'inteligencia'; kind: 'inteligencia_section'; section: IntelligenceRouteSection }
   | { domain: 'administracao'; kind: 'administracao_team' }
   | { domain: 'administracao'; kind: 'administracao_settings' }
-  | { domain: 'academia'; kind: 'academia_courses' };
+  | { domain: 'academia'; kind: 'academia_courses' }
+  | { domain: 'not_found'; kind: 'domain_not_found'; path: string };
 
 const PROJECT_TABS: readonly ProjectTab[] = [
   'visao_geral',
@@ -136,7 +137,7 @@ export function parseDomainRoute(rawPathname: string, rawSearch = ''): DomainRou
     return { domain: 'academia', kind: 'academia_courses' };
   }
 
-  return { domain: 'operacao', kind: 'operacao_overview' };
+  return { domain: 'not_found', kind: 'domain_not_found', path };
 }
 
 export function buildDomainPath(route: DomainRoute): string {
