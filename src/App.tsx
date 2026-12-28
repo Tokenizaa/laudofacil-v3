@@ -1063,7 +1063,7 @@ export default function App() {
                 const groupLabel = 'group' in item && typeof item.group === 'string' ? item.group : '';
                 const previousItem = visibleSidebarNav[index - 1];
                 const previousGroup = previousItem && 'group' in previousItem && typeof previousItem.group === 'string' ? previousItem.group : '';
-                const groupHeading = groupLabel === 'RECURSOS' && !isSuperadmin
+                const groupHeading = groupLabel === 'RECURSOS' && groupLabel !== previousGroup && !isSuperadmin
                   ? (
                     <button
                       type="button"
